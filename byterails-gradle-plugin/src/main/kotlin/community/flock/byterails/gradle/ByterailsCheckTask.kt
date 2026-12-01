@@ -38,6 +38,13 @@ abstract class ByterailsCheckTask : DefaultTask() {
     @get:Classpath
     abstract val classDirs: ConfigurableFileCollection
 
+    /**
+     * The source directories of the classes, for naming a source file by its full path. Only the
+     * messages depend on them; the classes they compile to are the input.
+     */
+    @get:Internal
+    abstract val sourceDirs: ConfigurableFileCollection
+
     @get:InputFiles
     @get:Classpath
     abstract val toolClasspath: ConfigurableFileCollection
@@ -45,7 +52,11 @@ abstract class ByterailsCheckTask : DefaultTask() {
     @get:Input
     abstract val reportOnly: Property<Boolean>
 
-    /** When true, the verbose lines are printed at the lifecycle level; otherwise they go to the info level. */
+    /**
+     * When true, the verbose lines are printed with the violations; otherwise they go to the info level.
+     * The violations go to the error level when they fail the build, so the cause stands with the failure
+     * whatever the log level, and to the lifecycle level otherwise.
+     */
     @get:Input
     abstract val verbose: Property<Boolean>
 
@@ -92,13 +103,13 @@ abstract class ByterailsCheckTask : DefaultTask() {
         val currentModule = module.orNull?.trim()?.takeIf { it.isNotEmpty() }
         if (rules == null && defaultRules.get().isEmpty() && baseRules.get().isEmpty() && moduleSpecs.isEmpty()) {
             throw GradleException(
-                "byterails: the rules file ${rulesFileConfigured.get()} does not exist and no baseRules or defaultRules are set; add the file or set byterails { baseRules } or byterails { defaultRules }",
+                "byterails: the rules file ${File(rulesFileConfigured.get()).absoluteFile.normalize().path} does not exist and no baseRules or defaultRules are set; add the file or set byterails { baseRules } or byterails { defaultRules }",
             )
         }
         if (currentModule == null) {
             val candidate = File(moduleRulesFileConfigured.get())
             if (candidate.isFile && candidate.canonicalFile != File(rulesFileConfigured.get()).canonicalFile) {
-                throw GradleException("byterails: ${candidate.path} is a module rules file, but the project sets no module name; set byterails { module.set(\"...\") }")
+                throw GradleException("byterails: ${candidate.absoluteFile.normalize().path} is a module rules file, but the project sets no module name; set byterails { module.set(\"...\") }")
             }
         }
         val dirs = classDirs.files.filter { it.isDirectory }
@@ -106,24 +117,36 @@ abstract class ByterailsCheckTask : DefaultTask() {
         val cache = scriptCacheDir.get().asFile
         val base = basePackage.orNull
         val showDetail = verbose.get()
-        val violations = ToolRunner.run(
-            toolClasspath.files, rules, dirs, report, cache, base, slices.get(), defaultRules.get(), baseRules.get(),
-            rootDir.get().asFile, currentModule, moduleSpecs, showDetail,
-            { line -> logger.lifecycle(line) },
-            { line -> if (showDetail) logger.lifecycle(line) else logger.info(line) },
-        )
-        if (violations > 0 && !reportOnly.get()) {
+        // The lines are held until the run is over: only then is it known whether they explain a failure.
+        val lines = mutableListOf<Pair<Boolean, String>>()
+        fun print(failing: Boolean) {
+            for ((detail, line) in lines) {
+                when {
+                    detail && !showDetail -> logger.info(line)
+                    failing -> logger.error(line)
+                    else -> logger.lifecycle(line)
+                }
+            }
+            lines.clear()
+        }
+        val violations = try {
+            ToolRunner.run(
+                toolClasspath.files, rules, dirs, report, cache, base, slices.get(), defaultRules.get(), baseRules.get(),
+                rootDir.get().asFile, currentModule, moduleSpecs, showDetail, sourceDirs.files.toList(),
+                { line -> lines += false to line },
+                { line -> lines += true to line },
+            )
+        } catch (e: Exception) {
+            print(failing = true)
+            throw e
+        }
+        val failing = violations > 0 && !reportOnly.get()
+        print(failing)
+        if (failing) {
             val noun = if (violations == 1) "violation" else "violations"
             throw GradleException(
-                "byterails: $violations $noun, listed above; every reference is in ${relative(report)} and in the output of ${ToolRunner.VERBOSE_SWITCH}",
+                "byterails: $violations $noun, listed above; every reference is in ${report.absoluteFile.normalize().path} and in the output of ${ToolRunner.VERBOSE_SWITCH}",
             )
         }
-    }
-
-    /** The report as a developer names it: relative to the project directory when it lies inside it. */
-    private fun relative(file: File): String {
-        val projectDir = File(moduleRulesFileConfigured.get()).absoluteFile.parentFile ?: return file.path
-        val relative = file.absoluteFile.relativeToOrNull(projectDir)?.invariantSeparatorsPath ?: return file.path
-        return if (relative.startsWith("..")) file.path else relative
     }
 }

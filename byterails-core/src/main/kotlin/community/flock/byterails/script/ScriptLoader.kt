@@ -34,15 +34,14 @@ object ScriptLoader {
     /**
      * @param cacheDir where compiled scripts are kept, keyed by content hash, so an unchanged file
      *   is not compiled again. Null disables the cache.
-     * @param displayName how the file is named in locations and messages; the file name by default. A
-     *   build with several `byterails.kts` files passes the path relative to its root, so a violation
-     *   says which one it means.
+     * @param displayName how the file is named in locations and messages; the file name by default.
+     *   The build tools pass the full path, which a console turns into a link.
      * @return the rule set, with what the DSL found wrong under [RuleSet.problems], so the caller can
      *   report it together with what the validator finds.
      * @throws ConfigException when the script does not compile, throws, or never calls `byterails { }`.
      */
     fun load(file: File, cacheDir: File? = null, displayName: String = file.name): RuleSet {
-        if (!file.isFile) throw ConfigException("the rules file ${file.path} does not exist", phase = ConfigPhase.SETTINGS)
+        if (!file.isFile) throw ConfigException("the rules file ${file.absoluteFile.normalize().path} does not exist", phase = ConfigPhase.SETTINGS)
         val hostConfiguration = ScriptingHostConfiguration(defaultJvmScriptingHostConfiguration) {
             if (cacheDir != null) {
                 cacheDir.mkdirs()

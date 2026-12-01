@@ -218,9 +218,9 @@ class DefaultRulesTest {
         val file = File(dir, "byterails.kts").apply { writeText("byterails {\n    kotlin()\n    hexagonalSpring()\n}\n") }
         val loaded = Byterails.load(file, null, "com.acme", null, null)
         val kotlin = loaded.ruleSet.rootRules.first { it.prefix.name == "kotlin" }
-        assertEquals("byterails.kts:2", kotlin.location.toString())
+        assertEquals("${file.path}:2", kotlin.location.toString())
         val ports = loaded.ruleSet.packages.first { it.name == "com.acme.domain.ports" }
-        assertEquals("byterails.kts:3", ports.location.toString())
+        assertEquals("${file.path}:3", ports.location.toString())
         assertEquals(HexagonalSpring, PredefinedRuleSet.of(ports.rules.first()))
     }
 }

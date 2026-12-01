@@ -267,7 +267,7 @@ base and default rules only; `moduleRulesFile` points the module at a file elsew
 a build file that sets no module name fails the build, so a module cannot silently lose its rules. On a module project, `slices`, `baseRules` and `defaultRules` belong to the
 module; the root project's own settings go with the root file, which may be absent once there are
 modules. `basePackage { }` is not allowed in a module file, since the module root is declared implicitly.
-A violation names a module file by its path from the root, `orders/byterails.kts:7`. Modules are a
+A violation names a rules file by its full path, `/work/shop/orders/byterails.kts:7`, so it is clear which file is meant. Modules are a
 feature of the two plugins; the command line checks against one rules file.
 
 ```
@@ -622,19 +622,26 @@ and method it was written in. Undeclared packages are one table for the run.
 
 ```
 byterails: package com.acme.domain: 3 violations
-  declared pkg("com.acme.domain") at byterails.kts:12
+  declared pkg("com.acme.domain") at /work/shop/byterails.kts:12
   may use  java.lang, java.time, java.util, kotlin, org.jetbrains.annotations
   NOT ALLOWED  uses org.springframework.web.client, which no rule allows
-    fix      add allow("org.springframework.web.client") to pkg("com.acme.domain")
-    OrderService.kt:42  OrderService uses RestTemplate in place
-    Shipping.kt         Shipping uses RestClient in client
+    fix      add allow("org.springframework.web.client") to pkg("domain")
+    /work/shop/src/main/kotlin/com/acme/domain/OrderService.kt:42  OrderService uses RestTemplate in place
+    /work/shop/src/main/kotlin/com/acme/domain/Shipping.kt         Shipping uses RestClient in client
   DENIED       uses jakarta.persistence, which deny("jakarta.persistence") forbids
-    rule     deny("jakarta.persistence") in pkg("com.acme.domain") at byterails.kts:14
+    rule     deny("jakarta.persistence") in pkg("com.acme.domain") at /work/shop/byterails.kts:14
     fix      lift the deny
-    Order.kt  Order uses EntityManager in entityManager
+    /work/shop/src/main/kotlin/com/acme/domain/Order.kt  Order uses EntityManager in entityManager
 
 byterails: 3 violations in 2 groups, 1,204 classes, 17 packages
 ```
+
+Every file is named by its full path, the rules file, the source files and the report, so a console
+or an IDE turns each into a link. The plugins find a source file under the source directories of the
+build; the command line takes them with `--sources`, and names a source file by its file name
+without them. With a base package, a `fix` row writes a package the way the rules
+file does, relative to the base package: `pkg("domain")` and `allow("infra.web")`, not the fully
+qualified name. A package outside the base package keeps its full name.
 
 With [slices](#slices) configured, the packages of a slice follow a line that names the slice and
 counts what is under it, and the packages outside the slices come first under `outside the slices`:
@@ -683,9 +690,11 @@ type with every site under `sites` (schema 2), the `slice` it lies in and `"unli
 console left it out, next to the counts and the warnings, and so does the verbose output. `-Pbyterails.verbose=true`, or `byterails { verbose.set(true) }`, prints the settings
 of the run, every reference on a line of its own with the fully qualified names and the JVM descriptor
 as they stand in the class file, and the rules in effect for every package that has a violation. The
-same lines are logged at Gradle's info level, so `--info` shows them too. A failing task ends with the
-count and both places: `byterails: 3 violations, listed above; every reference is in
-build/reports/byterails/violations.json and in the output of -Pbyterails.verbose=true`.
+same lines are logged at Gradle's info level, so `--info` shows them too. When the violations fail
+the build they are logged at the error level, in Gradle and in Maven, so what broke the build stands
+with the failure whatever the log level; a clean or report-only run logs at the usual level. A failing
+task ends with the count and both places: `byterails: 3 violations, listed above; every reference is in
+/work/shop/build/reports/byterails/violations.json and in the output of -Pbyterails.verbose=true`.
 
 A project whose packages all live under one root can set `byterails { basePackage.set("com.acme") }`
 and write the rules file relative to it: `pkg("domain")` then means `com.acme.domain`. A rule prefix
@@ -761,6 +770,7 @@ java -cp <byterails-core, byterails-rules and their dependencies> community.floc
 | --- | --- |
 | `--rules <file>` | The rules file. Required unless `--base-rules` or `--default-rules` is given. |
 | `--classes <dir>[:<dir>...]` | The class directories, separated by the platform's path separator; the option may be repeated. Required. |
+| `--sources <dir>[:<dir>...]` | The source directories of the classes; with them a violation names its source file by full path. The option may be repeated. |
 | `--base-package <package>` | The package the rules file is relative to. |
 | `--slices <a,b>` | The slices the `slice { }` block applies to. |
 | `--base-rules <a,b>` | Ids of the base rule sets to apply. |

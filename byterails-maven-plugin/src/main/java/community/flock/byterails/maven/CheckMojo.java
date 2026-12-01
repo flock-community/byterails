@@ -148,17 +148,17 @@ public class CheckMojo extends AbstractMojo {
             return;
         }
         if (!classesDirectory.isDirectory()) {
-            getLog().info("byterails: no compiled classes in " + classesDirectory + ", nothing to check");
+            getLog().info("byterails: no compiled classes in " + fullPath(classesDirectory) + ", nothing to check");
             return;
         }
         String currentModule = module == null || module.trim().isEmpty() ? null : module.trim();
         List<Map<String, Object>> modules = modules(currentModule);
         boolean hasDefaults = (defaultRules != null && !defaultRules.isEmpty()) || (baseRules != null && !baseRules.isEmpty());
         if (!rulesFile.isFile() && !hasDefaults && modules.isEmpty()) {
-            throw new MojoFailureException("byterails: the rules file " + rulesFile + " does not exist and no baseRules or defaultRules are set; add the file or set <baseRules> or <defaultRules>");
+            throw new MojoFailureException("byterails: the rules file " + fullPath(rulesFile) + " does not exist and no baseRules or defaultRules are set; add the file or set <baseRules> or <defaultRules>");
         }
         if (currentModule == null && moduleRulesFile != null && moduleRulesFile.isFile() && !sameFile(moduleRulesFile, rulesFile)) {
-            throw new MojoFailureException("byterails: " + moduleRulesFile + " is a module rules file, but the module sets no <module> name");
+            throw new MojoFailureException("byterails: " + fullPath(moduleRulesFile) + " is a module rules file, but the module sets no <module> name");
         }
         File rules = rulesFile.isFile() ? rulesFile : null;
         // On a module, its own slices, base rules and default rules apply under the module; the root file gets the root project's.
@@ -177,19 +177,24 @@ public class CheckMojo extends AbstractMojo {
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         Thread.currentThread().setContextClassLoader(CheckMojo.class.getClassLoader());
         int violations;
+        // The lines are held until the run is over: only then is it known whether they explain a failure.
+        List<String[]> lines = new ArrayList<>();
         try {
             Map<String, Object> options = new LinkedHashMap<>();
             options.put(ByterailsRunner.VERBOSE_SWITCH, VERBOSE_SWITCH);
             options.put(ByterailsRunner.VERBOSE, verbose);
+            options.put(ByterailsRunner.SOURCE_DIRS, sourceDirs());
             options.put(ByterailsRunner.BASE_RULES, rootBaseRules == null ? List.of() : new ArrayList<>(rootBaseRules));
             violations = ByterailsRunner.run(
                     rules, List.of(classesDirectory), reportFile, scriptCacheDir, basePackage, rootSlices, rootDefaultRules,
                     multiModuleProjectDirectory, currentModule, modules, options,
-                    line -> getLog().info(line),
-                    line -> { if (verbose) getLog().info(line); else getLog().debug(line); });
+                    line -> lines.add(new String[] {null, line}),
+                    line -> lines.add(new String[] {"detail", line}));
         } catch (ConfigException e) {
+            print(lines, true);
             throw new MojoFailureException(e.getMessage(), e);
         } catch (RuntimeException e) {
+            print(lines, true);
             // A bug or an unreadable class file: the trace goes where the verbose lines go.
             StringWriter trace = new StringWriter();
             e.printStackTrace(new PrintWriter(trace));
@@ -201,19 +206,47 @@ public class CheckMojo extends AbstractMojo {
             Thread.currentThread().setContextClassLoader(previous);
         }
 
-        if (violations > 0 && !reportOnly) {
+        boolean failing = violations > 0 && !reportOnly;
+        print(lines, failing);
+        if (failing) {
             String noun = violations == 1 ? "violation" : "violations";
-            throw new MojoFailureException("byterails: " + violations + " " + noun + ", listed above; every reference is in " + relative(reportFile)
+            throw new MojoFailureException("byterails: " + violations + " " + noun + ", listed above; every reference is in " + fullPath(reportFile)
                     + " and in the output of " + VERBOSE_SWITCH);
         }
     }
 
-    /** The report as a developer names it: relative to the module directory when it lies inside it. */
-    private String relative(File file) {
-        File base = project == null ? null : project.getBasedir();
-        if (base == null) return file.getPath();
-        String path = base.toPath().toAbsolutePath().relativize(file.toPath().toAbsolutePath()).toString().replace(File.separatorChar, '/');
-        return path.startsWith("..") ? file.getPath() : path;
+    /**
+     * Logs the lines of the run. The violations go to the error level when they fail the build, so the
+     * cause stands with the failure whatever the log level; the verbose lines stay at the debug level
+     * unless they were asked for.
+     */
+    private void print(List<String[]> lines, boolean failing) {
+        for (String[] entry : lines) {
+            boolean detail = entry[0] != null;
+            if (detail && !verbose) getLog().debug(entry[1]);
+            else if (failing) getLog().error(entry[1]);
+            else getLog().info(entry[1]);
+        }
+        lines.clear();
+    }
+
+    /** A file as a console turns it into a link: its full path. */
+    private static String fullPath(File file) {
+        return file.toPath().toAbsolutePath().normalize().toString();
+    }
+
+    /** Where the sources of this module's classes lie, so a violation names its source file by full path. */
+    private List<File> sourceDirs() {
+        List<File> result = new ArrayList<>();
+        if (project == null) return result;
+        if (project.getCompileSourceRoots() != null) {
+            for (String root : project.getCompileSourceRoots()) result.add(new File(root));
+        }
+        for (String conventional : new String[] {"src/main/java", "src/main/kotlin"}) {
+            File dir = new File(project.getBasedir(), conventional);
+            if (!result.contains(dir)) result.add(dir);
+        }
+        return result;
     }
 
     /**

@@ -157,6 +157,8 @@ data class RuleSet(
     val module: String? = null,
     /** What the DSL found wrong while the rules were built, reported together with what the validator finds. */
     val problems: List<ConfigProblem> = emptyList(),
+    /** The base package the names were written relative to, once [withBasePackage] has run; messages use it to suggest names as the file writes them. */
+    val basePackage: Prefix? = null,
 )
 
 /**

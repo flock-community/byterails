@@ -16,14 +16,24 @@ internal object Messages {
     /** The package a target lives in, or the class itself for a class in the default package. */
     fun targetPackage(target: ClassName): String = target.packageName.ifEmpty { target.name }
 
-    fun notAllowed(cls: ClassName, target: ClassName, declaration: DeclarationRef): Texts {
+    /**
+     * @param allow the used package as the rules file writes it: relative to the base package when it lies under it.
+     * @param here the declaration to add the allow to, as the rules file writes it.
+     */
+    fun notAllowed(
+        cls: ClassName,
+        target: ClassName,
+        declaration: DeclarationRef,
+        allow: String = targetPackage(target),
+        here: String = declaration.text,
+    ): Texts {
         val used = targetPackage(target)
         val fix = when {
             declaration.ruleSet != null && declaration.isolated ->
                 "move the code; ${declaration.text} comes from the ${declaration.ruleSet} rule set and is isolated, so the rules file cannot widen it"
             declaration.ruleSet != null ->
-                "add allow(\"$used\") where ${declaration.text} inherits from: the root block or slice { }"
-            else -> "add allow(\"$used\") to ${declaration.text}"
+                "add allow(\"$allow\") where ${declaration.text} inherits from: the root block or slice { }"
+            else -> "add allow(\"$allow\") to $here"
         }
         return Texts(
             "${packageOf(cls)} uses $used, which no rule allows",
@@ -43,13 +53,21 @@ internal object Messages {
         )
     }
 
-    fun exclusive(cls: ClassName, target: ClassName, owners: String, firstOwner: String, declaration: DeclarationRef?): Texts {
+    /** [allow] and [here] are the used package and the declaration as the rules file writes them, see [notAllowed]. */
+    fun exclusive(
+        cls: ClassName,
+        target: ClassName,
+        owners: String,
+        firstOwner: String,
+        declaration: DeclarationRef?,
+        allow: String = targetPackage(target),
+        here: String = declaration?.text ?: "pkg(\"${packageOf(cls)}\")",
+    ): Texts {
         val used = targetPackage(target)
-        val here = declaration?.text ?: "pkg(\"${packageOf(cls)}\")"
         return Texts(
             "${packageOf(cls)} uses $used, which only $owners may use",
             "$cls uses $target, which only $owners may use",
-            "move the code to $firstOwner, or turn the exclusive into a plain allow and add allow(\"$used\") to $here",
+            "move the code to $firstOwner, or turn the exclusive into a plain allow and add allow(\"$allow\") to $here",
             "uses $used, which only $owners may use",
         )
     }
@@ -77,7 +95,8 @@ internal object Messages {
         return groups.entries.joinToString(" or ") { (verb, values) -> "$verb ${values.joinToString(" or ")}" }
     }
 
-    fun undeclared(cls: ClassName, nearest: DeclarationRef?): Texts {
+    /** [declare] is the declaration to add, as the rules file writes it: `pkg("stray")` under a base package. */
+    fun undeclared(cls: ClassName, nearest: DeclarationRef?, declare: String = "pkg(\"${packageOf(cls)}\")"): Texts {
         val pkg = packageOf(cls)
         val note = nearest?.let { near ->
             val at = near.location?.let { " at $it" } ?: ""
@@ -86,7 +105,7 @@ internal object Messages {
         val fix = if (cls.packageName.isEmpty()) {
             "move the classes into a declared package; the default package cannot be declared"
         } else {
-            "declare it with pkg(\"$pkg\") in byterails.kts, or move its classes into a declared package"
+            "declare it with $declare in byterails.kts, or move its classes into a declared package"
         }
         return Texts(
             "package $pkg is not declared$note",

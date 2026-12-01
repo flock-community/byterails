@@ -1,6 +1,11 @@
 package community.flock.byterails
 
+import community.flock.byterails.analysis.AnalyzedClass
+import community.flock.byterails.analysis.Reference
+import community.flock.byterails.analysis.Site
+import community.flock.byterails.check.Checker
 import community.flock.byterails.dsl.byterails
+import community.flock.byterails.model.ClassName
 import community.flock.byterails.model.ConfigException
 import community.flock.byterails.model.withBasePackage
 import community.flock.byterails.model.withSlices
@@ -75,5 +80,42 @@ class BasePackageTest {
         val result = Byterails.check(rules, Fixtures.classDirs)
         val expected = Byterails.check(Fixtures.rules(), Fixtures.classDirs)
         assertEquals(expected.violations.map { it.kind to it.className.name }, result.violations.map { it.kind to it.className.name })
+    }
+
+    private fun cls(name: String, vararg uses: String) = AnalyzedClass(
+        ClassName.fromDotted(name), "${name.substringAfterLast('.')}.kt", 0, emptyList(),
+        uses.map { Reference(ClassName.fromDotted(it), Site.ClassHeader, null) },
+    )
+
+    @Test
+    fun `a fix names a package as the rules file writes it, relative to the base package`() {
+        val checker = Checker(relative.withBasePackage("com.acme"))
+        val domain = checker.checkClass(cls("com.acme.domain.Order", "com.acme.application.PlaceOrder", "org.jooq.DSLContext", "org.slf4j.Logger"))
+        assertEquals(
+            listOf(
+                "add allow(\"application\") to pkg(\"domain\")",
+                "move the code to com.acme.application, or turn the exclusive into a plain allow and add allow(\"org.jooq\") to pkg(\"domain\")",
+                "add allow(\"org.slf4j\") to pkg(\"domain\")",
+            ),
+            domain.map { it.fix },
+        )
+        assertEquals("com.acme.domain uses com.acme.application, which no rule allows", domain[0].headline, "the sentence keeps the full name")
+        val stray = checker.checkClass(cls("com.acme.stray.Thing")).single()
+        assertEquals("declare it with pkg(\"stray\") in byterails.kts, or move its classes into a declared package", stray.fix)
+        val root = checker.checkClass(cls("com.acme.Main")).single()
+        assertEquals("declare it with basePackage { } in byterails.kts, or move its classes into a declared package", root.fix)
+    }
+
+    @Test
+    fun `a fix keeps the full name without a base package and for a package outside the declared tree`() {
+        val full = byterails {
+            pkg("com.acme.domain")
+            pkg("com.acme.application")
+        }
+        val plain = Checker(full).checkClass(cls("com.acme.domain.Order", "com.acme.application.PlaceOrder")).single()
+        assertEquals("add allow(\"com.acme.application\") to pkg(\"com.acme.domain\")", plain.fix)
+        // Under the base package but in no declared package: the rules file would not read the short form relative to the base.
+        val based = Checker(relative.withBasePackage("com.acme")).checkClass(cls("com.acme.domain.Order", "com.acme.generated.Tables")).single()
+        assertEquals("add allow(\"com.acme.generated\") to pkg(\"domain\")", based.fix)
     }
 }
