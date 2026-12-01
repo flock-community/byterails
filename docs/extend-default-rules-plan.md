@@ -12,15 +12,16 @@ relax an exclusive. Two ordinary things are therefore impossible under `hexagona
 code outside the controllers that carries Spring's web annotations, and slice domains that share a
 few types. The only way out today is to copy the whole set into the rules file and stop using it.
 
-This plan adds two things to the rules file:
+This plan changes two load-time errors into a merge:
 
-- `extend("domain.model") { allow(...) }` adds rules to a package a default rule set declared,
-  an isolated one included.
-- An `exclusive` in the rules file on a prefix a default rule set claims joins that claim instead
-  of clashing with it, so a package of the project can own the prefix together with the set's packages.
+- A package declared more than once is one declaration with the rules of all of them. So
+  `pkg("domain.model") { allow(...) }` in the rules file adds to the `domain.model` a default rule
+  set declared, an isolated one included.
+- A prefix that more than one package claims with `exclusive` is owned by those packages together,
+  and stays denied everywhere else.
 
-Both are written in the rules file, so every widening of a rule set is visible in one place, has a
-line number, and shows up in the violation output.
+There is no new keyword. Every widening of a rule set is a line in the rules file, with a line
+number, and shows up in the violation output.
 
 ## What happened on flock-workday
 
@@ -83,13 +84,13 @@ down and review.
    what a set declares does not change.
 2. **Every widening is a line in the rules file.** No build setting, no option on the set. The file
    is where the architecture is read and reviewed.
-3. **An extension adds rules; it does not change structure.** It cannot lift `isolated()` or
-   `flat()`, rename a package or remove a rule of the set. A project that wants a different structure
-   writes its own set.
-4. **The output says so.** A package that was extended names the line, and its allows are listed
-   next to the `[id]` token of the set.
+3. **No new words.** `pkg` and `exclusive` keep their meaning; what was an error when written twice
+   now adds up.
+4. **Merging adds; it does not take away.** A second declaration cannot lift `isolated()` or
+   `flat()` or remove a rule of the first.
+5. **The output says so.** A package that is declared in more than one place names every place.
 
-## Extending a package
+## A package declared more than once
 
 ```kotlin
 // byterails.kts
@@ -97,15 +98,15 @@ byterails {
     kotlin()
     hexagonalSpring()
 
-    extend("config") {                       // a package the set declares under the base package
+    pkg("config") {                          // the set declares config under the base package
         allow("org.springframework.boot")
     }
 
     slice {
-        extend("domain.model") {             // a package the set declares in every slice
+        pkg("domain.model") {                // the set declares domain.model in every slice
             allow("common.domain.model")
         }
-        extend("domain.ports") {
+        pkg("domain.ports") {
             allow("common.domain.model")
             allow("person.domain.model")
         }
@@ -115,34 +116,20 @@ byterails {
 
 | Concept | Meaning |
 | --- | --- |
-| `extend("a.b") { }` | Adds the rules in the block to the package `a.b` that a default rule set declared. At the top of the file for a package under the base package, in `slice { }` for a package of every slice, in a module file for a package of the module. |
-| What the block takes | `allow`, `deny` and `exclusive`, with the meaning they have in a `pkg` block. Not `isolated()`, `flat()` or `allowAnything()`; `naming { }` is decision 3. |
-| Isolation | An isolated package still inherits nothing. The extension is part of the package's own block, so its allows apply; the root block and `slice { }` still do not reach it. |
-| Prefixes | Resolved as in the block the `extend` stands in: relative to the slice or the base package when the prefix points into the declared tree, as written otherwise. |
-| Several rule sets | The extension applies to the declaration with that name, whichever set it came from. Sets cannot declare the same package twice, so there is one. |
-| Rules of the extension | They are rules of the file: they carry the file's line, and the validator treats them as written by the user, so an allow that a deny of the set shadows is reported as dead. |
+| Merge | Declarations of the same package are one declaration: a default rule set's and the file's, two in one file, the root file's and a module file's. "Declared twice" is no longer an error. |
+| Rules | The `allow`, `deny` and `exclusive` rules of all of them. Each keeps its origin: a rule of the set shows under the set's `[id]` token and is never reported as dead; a rule of the file carries its line and is validated as written by the user, so an allow that a deny of the set shadows is reported. |
+| `isolated()` and `flat()` | Hold when one of the declarations says so. The file cannot lift them from a set's package, and it can add them to one. |
+| Isolation | An isolated package still inherits nothing. The file's block is part of the package's own declaration, so its allows apply; the root block and `slice { }` still do not reach it. |
+| `naming { }` | One block per package, as now. A second one, in whichever declaration, is the existing error "has two naming blocks", which names the first. |
+| `basePackage { }` | Merges the same way. |
+| Prefixes | Resolved as in the block the declaration stands in: relative to the slice or the base package when the prefix points into the declared tree, as written otherwise. |
+| The build | `defaultRules` in the build and a `pkg` in the file merge like a set applied from the file, because the merge happens after the sets of the build have joined the file. |
 
-Load-time errors, each with the line and collected with the others:
+What the "declared twice" error caught was a package pasted in a second time; that now merges
+silently and is harmless. What a merge cannot catch is a misspelled name: `pkg("domain.modle")`
+declares a new, empty package instead of adding to the set's. Decision 3 is a warning for that.
 
-```
-byterails: 3 problems in /work/shop/byterails.kts
-  /work/shop/byterails.kts:9: extend("domain.modle") extends nothing: no default rule set declares it; hexagonalSpring declares domain.model, domain.ports, domain.services, application, adapters.inbound and 6 more in every slice
-      extend("domain.modle") {
-  /work/shop/byterails.kts:14: extend("common") extends pkg("common"), which this file declares at /work/shop/byterails.kts:5; add the rules there
-      extend("common") {
-  /work/shop/byterails.kts:19: extend("domain.model") appears twice in slice { }; the first is at /work/shop/byterails.kts:9
-      extend("domain.model") {
-```
-
-`extend` exists only for packages of a rule set. A package the file declares is edited where it is
-declared, and `basePackage { }` of a set is extended with `extendBasePackage { }`, which mirrors the
-keyword that declares it.
-
-The build can apply a set that the file extends: `defaultRules` in the build and `extend` in the file
-work together, because the extension is resolved after the sets of the build have joined the file.
-An `extend` in a file while no set is applied at all is the first error above.
-
-## Sharing an exclusive
+## An exclusive claimed more than once
 
 ```kotlin
 // byterails.kts
@@ -159,15 +146,16 @@ byterails {
 }
 ```
 
-An `exclusive` written in the rules file on exactly the prefix a default rule set claims joins the
-claim: the prefix is owned by the set's packages and this package together, and stays denied
-everywhere else. This is the mechanism a slice template already uses, where the copies of one
-exclusive in every slice share a group and own the prefix together; the file's rule gets the group
-of the set's rule.
+When more than one package claims the same prefix with `exclusive`, the prefix is exclusive to those
+packages: each of them may use it and every other package may not. Here the web annotations belong
+to the controllers of every slice and to `api`, and to nothing else. It holds wherever the claims
+are written, in a rule set, in the file or in both. This is what a slice template already does,
+where the copies of one exclusive in every slice own the prefix together; the claims on one prefix
+now form one group whatever their origin.
 
-Unchanged: two exclusives written in the rules file on one prefix clash (decision 5), an exclusive
-on a prefix that overlaps a set's claim without being equal to it clashes unless it narrows inside
-the owner's subtree, and an exclusive at the top of the file has no owner.
+Unchanged: an exclusive on a prefix that overlaps another claim without being equal to it clashes,
+unless it narrows inside the owner's subtree; an exclusive plus a plain allow of the same prefix
+elsewhere is an error (decision 16); an exclusive at the top of the file has no owner.
 
 The violation names every owner, and a fix that can be followed:
 
@@ -175,32 +163,31 @@ The violation names every owner, and a fix that can be followed:
 byterails: package com.acme.reporting: 1 violation
   declared pkg("com.acme.reporting") at /work/shop/byterails.kts:12
   EXCLUSIVE    uses org.springframework.web.bind.annotation, which only com.acme.orders.adapters.inbound.controllers and 2 more slices, and com.acme.api may use
-    rule     exclusive("org.springframework.web.bind.annotation") from the hexagonalSpring rule set, shared with pkg("api") at /work/shop/byterails.kts:8
-    fix      move the code to one of the owners, or add exclusive("org.springframework.web.bind.annotation") to pkg("reporting") to share it
+    rule     exclusive("org.springframework.web.bind.annotation") from the hexagonalSpring rule set, and in pkg("api") at /work/shop/byterails.kts:8
+    fix      move the code to one of the owners, or add exclusive("org.springframework.web.bind.annotation") to pkg("reporting") to own it too
 ```
 
 ## Reporting
 
-A package that was extended says where, and lists the extension's allows by name:
+A package declared in more than one place names each, and lists the file's allows by name:
 
 ```
 byterails: package com.acme.orders.domain.ports: 1 violation
-  declared pkg("com.acme.orders.domain.ports") from the hexagonalSpring rule set, isolated, extended at /work/shop/byterails.kts:12
+  declared pkg("com.acme.orders.domain.ports") from the hexagonalSpring rule set, isolated, and at /work/shop/byterails.kts:12
   may use  [hexagonalSpring], com.acme.common.domain.model, com.acme.person.domain.model
   NOT ALLOWED  uses org.slf4j, which no rule allows
-    fix      add allow("org.slf4j") to extend("domain.ports") in slice { }
+    fix      add allow("org.slf4j") to pkg("domain.ports") in slice { }
 ```
 
 The fix row of a package that comes from a set changes from "move the code; ... the rules file
-cannot widen it" to the line above: `add allow("x") to extend("domain.ports") in slice { }` when the
-file has the extension, `add extend("domain.ports") { allow("x") } to slice { }` when it has not.
-The exclusive fix that today says "turn the exclusive into a plain allow", which cannot be done to
-a rule of a set, becomes the one shown under [Sharing an exclusive](#sharing-an-exclusive).
+cannot widen it" to the line above when the file declares the package too, and to
+`add pkg("domain.ports") { allow("org.slf4j") } to slice { }` when it does not. The exclusive fix
+that today says "turn the exclusive into a plain allow", which cannot be done to a rule of a set,
+becomes the one shown under [An exclusive claimed more than once](#an-exclusive-claimed-more-than-once).
 
-In the JSON report a declaration gains `extendedAt`, the locations of its extensions, and an
-exclusive rule gains `sharedWith`. Both are additions, so the schema stays 2. The verbose output
-prints the rules in effect per package as it does now; the extension's rules carry the file's line
-where the set's rules carry the set's name.
+In the JSON report `declared` becomes a list of places and an exclusive rule lists its owners. The
+verbose output prints the rules in effect per package as it does now; the file's rules carry the
+file's line where the set's rules carry the set's name.
 
 ## flock-workday with this plan
 
@@ -229,17 +216,23 @@ byterails {
         allow("org.springframework.data.domain")
 
         // The shared kernel: paging and approval types, and the people and users other domains refer to
-        val kernel = listOf("common.domain.model", "person.domain.model", "user.domain.model")
-        extend("domain.model") { kernel.forEach { allow(it) } }
-        extend("domain.ports") { kernel.forEach { allow(it) } }
-        extend("domain.services") {
-            kernel.forEach { allow(it) }
+        listOf("domain.model", "domain.ports", "domain.services").forEach {
+            pkg(it) {
+                allow("common.domain.model")
+                allow("person.domain.model")
+                allow("user.domain.model")
+            }
+        }
+        pkg("domain.services") {
             allow("person.domain.ports")
             allow("user.domain.ports")
         }
     }
 }
 ```
+
+`domain.services` is declared three times here, once by the set and twice by the file, and is one
+package with all of those rules.
 
 What is left is the project's own work and none of it needs byterails to change: the package moves,
 `*Configuration` classes into `config` as `*Config`, and an isolated domain for the sixteen slices
@@ -250,44 +243,45 @@ whose services still work on JPA entities.
 | Alternative | Why not |
 | --- | --- |
 | Copy the set into the rules file | What a project does today. It works, and it means the project no longer follows the set: a fix or a new package in `hexagonalSpring` never arrives. |
-| Let `pkg("domain.model")` in the file merge with the set's declaration | No new keyword, but a typo in the name silently declares a new package where an extension was meant, and "declared twice" is a useful error for the file's own packages. |
-| Options on the set: `hexagonalSpring { sharedKernel("common"); generated("api") }` | Every set grows a list of options for the cases its author thought of, and the next project needs one more. `extend` covers what nobody thought of. |
+| A keyword of its own, `extend("domain.model") { }`, and `coOwns(...)` for a shared exclusive | Two more words for what `pkg` and `exclusive` already say. The first draft of this plan had them; a misspelled name would be an error instead of a warning, and that is all they buy. |
+| Options on the set: `hexagonalSpring { sharedKernel("common"); generated("api") }` | Every set grows a list of options for the cases its author thought of, and the next project needs one more. |
 | Make `exported()` reach isolated packages | Opens every slice's domain to every other slice. A shared kernel is a few named packages. |
 | Exempt classes annotated `Generated` from import rules | Wirespec's interfaces carry no such annotation in the class file, and decision 22 keeps generated code under the import rules on purpose: generated code that uses JPA in the domain is still a leak. |
 | Generate the API in a build module of its own that byterails does not check | A build structure chosen to get around the tool, and the handlers are part of the application's HTTP surface, which the rules should see. |
 
 ## Steps
 
-1. **Model and DSL.** `PackageExtension(prefix, rules, location)` on `RuleSet` and on `SliceTemplate`;
-   `extend` on `ByterailsBuilder` and `SliceBuilder` with an `ExtensionBuilder` that takes `allow`,
-   `deny` and `exclusive`; `extendBasePackage`. A step `withExtensions()` that runs after
-   `withDefaultRules` and before `withSlices` appends each extension's rules to the declaration of
-   that name whose group starts with `default:`, and records the three load-time errors. Module files
-   go through the same step for the sets applied on the module.
-2. **Shared exclusives.** In `withExtensions()`, a rule of kind `EXCLUSIVE` without a group whose
-   prefix equals that of a rule with a `default:` group takes that group. `exclusiveClashes` and
-   `exclusiveGroups` then treat the two as one claim without further change; `ownerDescription` lists
-   the owner outside the slices by name.
-3. **Messages.** `declared ... extended at`, the `may use` row, the two fix rows, `extendedAt` and
-   `sharedWith` in the JSON report.
-4. **Documentation.** The README's sections on default rules and on the `hexagonalSpring` layout,
-   where "cannot be widened" becomes how to widen it, with the generated-API and shared-kernel cases
-   as examples; the PRD's paragraph on rule sets and decisions 5, 16 and 31, plus a new row for this plan.
+1. **Merging declarations.** A step that runs after `withDefaultRules` and before `withSlices`, on
+   the packages under the base package and on those of the slice template: declarations with the
+   same prefix become one, with the rules of all in order, `isolated` and `flat` when any has them,
+   the one naming block, and every location kept for the messages. `PackageDeclaration` gains the
+   list of locations; a rule already carries its own group and location, which is how the origin of
+   each survives the merge. `duplicateDeclarations` in the validator goes, except for the check that
+   a module file does not take over a module root.
+2. **Shared exclusives.** `exclusiveGroups` groups the claims by prefix where it now groups by rule
+   group, so equal prefixes are one claim with every owner; `exclusiveClashes` skips equal prefixes
+   and keeps the overlap check. `ownerDescription` lists an owner outside the slices by name.
+3. **Messages.** The `declared` row with several places, the two fix rows, the JSON report.
+4. **Documentation.** The README's table of concepts, its sections on default rules and on the
+   `hexagonalSpring` layout, where "cannot be widened" becomes how to widen it, with the
+   generated-API and shared-kernel cases as examples; the PRD's rule model and decisions 5 and 31,
+   plus a new row for this plan.
 
 Each step is one pull request; 1 and 2 are independent of each other.
 
 ## Tests
 
-- DSL: an extension in the file, in `slice { }` and in a module file; with the set applied from the
-  file and from the build; each load-time error.
-- Checker: an allow of an extension reaches an isolated, flat package and nothing beneath it; a deny
-  of an extension narrows the set; the root block still does not reach the package.
-- Exclusives: a shared exclusive permits the co-owner and still denies a third package; two
-  exclusives of the file on one prefix still clash; an overlapping, unequal prefix still clashes.
+- Merge: a set's package and the file's, in the file, in `slice { }` and in a module file; with the
+  set applied from the file and from the build; two declarations in one file; two naming blocks.
+- Checker: an allow the file adds reaches an isolated, flat package of a set and nothing beneath it;
+  a deny the file adds narrows the set; the root block still does not reach the package; the file
+  cannot lift `isolated()`.
+- Exclusives: two packages that claim one prefix may both use it and a third may not; an
+  overlapping, unequal prefix still clashes; a plain allow of a claimed prefix is still an error.
 - `HexagonalSpringTest`: a fixture with a generated `api` package and a shared kernel that passes
-  with the two additions and fails without them.
-- The Gradle functional test and a Maven invoker project with `defaultRules` in the build and
-  `extend` in the file.
+  with the file's additions and fails without them.
+- The Gradle functional test and a Maven invoker project with `defaultRules` in the build and the
+  additions in the file.
 
 ## Not in this plan
 
@@ -311,28 +305,33 @@ Each step is one pull request; 1 and 2 are independent of each other.
   slices up a level, which the layout asks for anyway. A way to say "as written", such as
   `allow(base("application.common"))`, and a fix row that notices the collision, are a separate
   question for the PRD's open list.
-- **Removing a rule of a set.** An extension cannot lift a deny or drop an exclusive. Sharing an
-  exclusive covers the case found; lifting a deny has no case yet.
-- **Per-slice extensions.** `extend` in `slice { }` applies to every slice. A rule for the domain of
-  one slice has no case yet.
+- **Removing a rule of a set.** A second declaration cannot lift a deny or drop an exclusive.
+  Sharing an exclusive covers the case found; lifting a deny has no case yet.
+- **A rule for the domain of one slice.** A `pkg` in `slice { }` applies to every slice. One slice
+  alone has no case yet.
 
-## Decisions to take
+## Decisions
 
-1. **`extend` as a keyword of its own.** Recommended. The alternative is to let `pkg` merge with a
-   set's declaration; see the table above.
-2. **A file's `exclusive` on a set's prefix joins the claim.** Recommended: no new keyword, and the
-   line reads as what it means, "this package owns it too". The cost is that the meaning of the line
-   depends on a set the reader does not see in the file; the violation output names the sharing to
-   make up for it. The alternative is a keyword, `coOwns("org.springframework.web.bind.annotation")`,
-   which is explicit and is one more word in the DSL.
-3. **No `naming { }` in an extension.** Recommended for now: an extension adds, and a declaration
-   takes one naming block, so naming in an extension would have to replace the set's patterns or
-   add to them, and no project has asked for either. The alternative adds the patterns to the set's.
-4. **Two extensions of one package are an error.** Recommended, like two declarations of one
-   package: one place to read what a package may use. The alternative merges them, which lets a
-   module file and the root file both extend a package.
-5. **An extension may open an isolated domain to anything it names**, a framework included.
+Taken on 2026-12-01:
+
+- **No `extend` keyword.** The same package declared twice merges.
+- **An exclusive defined twice is exclusive to those packages.** This replaces decision 5 of the
+  PRD, "two exclusives on one prefix fail at load time".
+
+Still to take:
+
+1. **Merging holds for every pair of declarations**, two in one file included. Recommended: one
+   rule without exceptions, and it lets a file build its declarations in a loop, as the
+   flock-workday file above does. The alternative merges only a set's declaration with the file's
+   and keeps "declared twice" for two in one file.
+2. **A second `naming { }` block stays an error.** Recommended for now: a file can then give a name
+   rule to a set's package that has none, and cannot change the one a set has, which no project has
+   asked for. The alternatives are that the file's block replaces the set's, or that the patterns add up.
+3. **A warning for a declared package without classes that is one edit away from another declared
+   package.** Recommended: it is what catches `pkg("domain.modle")` now that no error does. The
+   alternative is no warning, and a misspelled name shows up as the violation it failed to prevent.
+4. **The file may open an isolated domain to anything it names**, a framework included.
    Recommended: the rule set is a default, and the line that opens the domain is in the file for a
-   reviewer to refuse. The alternative limits extensions of an isolated package to packages under
-   the base package, which keeps libraries out for good and makes the README's own example, a
-   logging library in the domain, stay impossible.
+   reviewer to refuse. The alternative limits what the file adds to an isolated package of a set to
+   packages under the base package, which keeps libraries out for good and makes the README's own
+   example, a logging library in the domain, stay impossible.
