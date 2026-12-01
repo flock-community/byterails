@@ -28,7 +28,7 @@ object RuleSetValidator {
         ruleSet.exported.forEach {
             problems += error("${it.text} belongs in the rules file of a module; the root file cannot export", it.location)
         }
-        duplicateDeclarations(resolved, problems)
+        repeatedDeclarations(ruleSet, problems)
         exclusiveAtRoot(ruleSet, problems)
         exclusiveClashes(resolved, problems)
         deadAllows(resolved, problems)
@@ -38,15 +38,22 @@ object RuleSetValidator {
         return problems
     }
 
-    private fun duplicateDeclarations(resolved: ResolvedRuleSet, problems: MutableList<ConfigProblem>) {
-        val moduleRoots = resolved.ruleSet.modules.associateBy { it.prefix }
-        resolved.declarations.groupBy { it.prefix }.values
+    /**
+     * A package may be declared more than once, and the declarations are then one. Two things are
+     * still wrong: declaring the root of a module, which the build declares, and two naming blocks
+     * for one package, since a package takes one.
+     */
+    private fun repeatedDeclarations(ruleSet: RuleSet, problems: MutableList<ConfigProblem>) {
+        val moduleRoots = ruleSet.modules.associateBy { it.prefix }
+        // A slice template line stands in every slice, so its naming block is reported once.
+        val reported = HashSet<SourceLocation?>()
+        ruleSet.packages.groupBy { it.prefix }.values
             .filter { it.size > 1 }
-            .forEach { duplicates ->
-                val module = moduleRoots[duplicates.first().prefix]
+            .forEach { same ->
+                val module = moduleRoots[same.first().prefix]
                 if (module != null) {
                     // The module root is declared implicitly; the other declaration is the one the user wrote.
-                    val written = duplicates.firstOrNull { it.role != DeclarationRole.MODULE_ROOT } ?: duplicates.last()
+                    val written = same.firstOrNull { it.role != DeclarationRole.MODULE_ROOT } ?: same.last()
                     problems += error(
                         "${written.text} is the root of module \"${module.name}\", which is declared implicitly; " +
                             "declare its sub-packages in the module's rules file instead",
@@ -54,9 +61,12 @@ object RuleSetValidator {
                     )
                     return@forEach
                 }
-                val first = duplicates.first()
-                duplicates.drop(1).forEach { again ->
-                    problems += error("${again.text} is declared twice; the first is at ${first.location ?: "an unknown location"}", again.location)
+                val named = same.filter { it.naming != null }
+                val first = named.firstOrNull() ?: return@forEach
+                named.drop(1).filter { reported.add(it.naming!!.location) }.forEach { again ->
+                    val set = PredefinedRuleSet.all.firstOrNull { first.group == it.group }
+                    val where = set?.let { "comes from the ${it.id} rule set" } ?: "is at ${first.naming!!.location ?: "an unknown location"}"
+                    problems += error("${again.text} has two naming blocks; the first $where, and a package takes one", again.naming!!.location)
                 }
             }
     }
@@ -78,6 +88,8 @@ object RuleSetValidator {
                 val b = exclusives[j]
                 if (a.origin === b.origin) continue
                 if (a.rule.group != null && a.rule.group == b.rule.group) continue
+                // The same prefix claimed by several packages is owned by them together.
+                if (a.rule.prefix == b.rule.prefix) continue
                 val overlap = a.rule.prefix.covers(b.rule.prefix) || b.rule.prefix.covers(a.rule.prefix)
                 if (!overlap) continue
                 val aOwner = a.origin!!
@@ -87,7 +99,7 @@ object RuleSetValidator {
                     (bOwner.covers(aOwner.prefix) && b.rule.prefix.covers(a.rule.prefix))
                 if (narrowing) continue
                 problems += error(
-                    "${b.rule.text} in ${bOwner.text} clashes with ${a.rule.text} in ${aOwner.text}${at(a.rule.location)}; only one package can own it",
+                    "${b.rule.text} in ${bOwner.text} clashes with ${a.rule.text} in ${aOwner.text}${at(a.rule.location)}; packages can share the same prefix, not overlapping ones",
                     b.rule.location,
                 )
             }
@@ -201,12 +213,8 @@ object RuleSetValidator {
         }
     }
 
-    /** `pkg("com.acme.a") and 2 more slices` for a template exclusive, or the one owner. */
-    private fun owners(group: ExclusiveGroup): String = when (group.owners.size) {
-        1 -> group.owners[0].text
-        2 -> "${group.owners[0].text} and 1 more slice"
-        else -> "${group.owners[0].text} and ${group.owners.size - 1} more slices"
-    }
+    /** `pkg("com.acme.a") and 2 more slices` for a template exclusive, `pkg("a") and pkg("b")` for a shared one, or the one owner. */
+    private fun owners(group: ExclusiveGroup): String = group.describeOwners { it.text }
 
     private fun describe(rule: EffectiveRule): String = rule.origin?.text ?: "the root block"
 

@@ -5,15 +5,42 @@ data class EffectiveRule(val rule: Rule, val origin: PackageDeclaration?) {
     val originName: String get() = origin?.name ?: "root"
 }
 
-/** One exclusive claim and every declaration that holds it. */
-data class ExclusiveGroup(val rule: Rule, val owners: List<PackageDeclaration>) {
+/** One `exclusive` line as written, and the declarations that hold it: one, or the same package of every slice for a template line. */
+data class ExclusiveClaim(val rule: Rule, val owners: List<PackageDeclaration>)
+
+/**
+ * A prefix that is owned exclusively, and everything that owns it. Packages that claim the same prefix
+ * own it together: each of them may use it and no other package may. [claims] holds one entry per
+ * `exclusive` line, in the order written.
+ */
+data class ExclusiveGroup(val claims: List<ExclusiveClaim>) {
+    /** The first claim, which is the one a message quotes. */
+    val rule: Rule get() = claims[0].rule
+
+    val owners: List<PackageDeclaration> get() = claims.flatMap { it.owners }.distinct()
+
     val prefix: Prefix get() = rule.prefix
 
-    /** `com.acme.orders.infra and 2 more slices` for a grouped exclusive, or the one owner. */
-    val ownerDescription: String get() = when (owners.size) {
-        1 -> owners[0].name
-        2 -> "${owners[0].name} and 1 more slice"
-        else -> "${owners[0].name} and ${owners.size - 1} more slices"
+    /** `com.acme.orders.infra and 2 more slices`, `com.acme.a and com.acme.b`, or the one owner. */
+    val ownerDescription: String get() = describeOwners { it.name }
+
+    /**
+     * The owners in a sentence, each named by [name]. A template line names its first package and counts
+     * the other slices; the claims are joined with `and`, after a comma when one of them already has one.
+     */
+    fun describeOwners(name: (PackageDeclaration) -> String): String {
+        val parts = claims.map { claim ->
+            when (claim.owners.size) {
+                1 -> name(claim.owners[0])
+                2 -> "${name(claim.owners[0])} and 1 more slice"
+                else -> "${name(claim.owners[0])} and ${claim.owners.size - 1} more slices"
+            }
+        }.distinct()
+        return when {
+            parts.size == 1 -> parts[0]
+            parts.any { " and " in it } -> parts.dropLast(1).joinToString(", ") + ", and " + parts.last()
+            else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+        }
     }
 }
 
@@ -23,19 +50,27 @@ data class ExclusiveGroup(val rule: Rule, val owners: List<PackageDeclaration>) 
  */
 class ResolvedRuleSet(val ruleSet: RuleSet) {
 
-    val declarations: List<PackageDeclaration> = ruleSet.packages.sortedBy { it.prefix.depth }
+    /** The declared packages, one declaration each: a package declared more than once has the rules of all of them. */
+    val declarations: List<PackageDeclaration> = ruleSet.packages.merged().sortedBy { it.prefix.depth }
 
     /** Every exclusive rule in the configuration with the declaration that owns it. */
     val exclusives: List<EffectiveRule> = declarations.flatMap { declaration ->
         declaration.rules.filter { it.kind == RuleKind.EXCLUSIVE }.map { EffectiveRule(it, declaration) }
     }
 
-    /** Exclusives grouped by ownership: a template line owns its prefix in every slice at once. */
+    /**
+     * Exclusives grouped by ownership. A template line owns its prefix in every slice at once, and
+     * packages that claim the same prefix, wherever the claims were written, own it together.
+     */
     val exclusiveGroups: List<ExclusiveGroup> = exclusives
         .withIndex()
         .groupBy { (index, exclusive) -> exclusive.rule.group ?: "#$index" }
         .values
-        .map { members -> ExclusiveGroup(members.first().value.rule, members.map { it.value.origin!! }) }
+        .map { members -> ExclusiveClaim(members.first().value.rule, members.map { it.value.origin!! }) }
+        .groupBy { it.rule.prefix }
+        .values
+        // A template line, which stands in every slice, comes before a single package: it is the one a message names first.
+        .map { claims -> ExclusiveGroup(claims.sortedByDescending { it.owners.size }) }
 
     private val effectiveRulesByDeclaration = HashMap<PackageDeclaration, List<EffectiveRule>>()
 

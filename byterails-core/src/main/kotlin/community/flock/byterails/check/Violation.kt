@@ -28,9 +28,16 @@ data class RuleRef(
     val block: String? = null,
     /** The id of the base or default rule set the rule came from, or null for a rule the user wrote. */
     val ruleSet: String? = null,
+    /** For an exclusive several packages claim: the other claims on the same prefix, which own it together with this one. */
+    val sharedWith: List<RuleRef> = emptyList(),
 ) {
-    /** `in pkg("com.acme.domain") at byterails.kts:14`, `at the top of byterails.kts:4` or `from the hexagonal rule set`. */
-    val where: String get() {
+    /**
+     * `in pkg("com.acme.domain") at byterails.kts:14`, `at the top of byterails.kts:4` or `from the hexagonal rule set`,
+     * followed by `, and in pkg("com.acme.api") at byterails.kts:8` for every other claim on a shared exclusive.
+     */
+    val where: String get() = (listOf(own) + sharedWith.map { it.own }).distinct().joinToString(", and ")
+
+    private val own: String get() {
         val at = location?.let { " at $it" } ?: ""
         return when {
             ruleSet != null -> "from the $ruleSet rule set$at"
@@ -54,13 +61,21 @@ data class DeclarationRef(
     val isolated: Boolean,
     /** The id of the default rule set that declared the package, or null for a declaration the user wrote. */
     val ruleSet: String?,
+    /** True when the rules file declares the package, alone or next to a rule set. */
+    val written: Boolean = ruleSet == null,
+    /** For a package declared more than once: the other places, whose rules it has too. */
+    val alsoAt: List<SourceLocation> = emptyList(),
 ) {
-    /** `pkg("com.acme.domain") at byterails.kts:12`, or `pkg("com.acme.sales.domain") from the hexagonal rule set, isolated`. */
+    /**
+     * `pkg("com.acme.domain") at byterails.kts:12`, `pkg("com.acme.sales.domain") from the hexagonal rule set, isolated`,
+     * or, for a package the rules file declares as well, `... from the hexagonal rule set, isolated, and at byterails.kts:12`.
+     */
     val description: String get() = buildString {
         append(text)
         if (ruleSet != null) append(" from the ").append(ruleSet).append(" rule set")
         if (location != null) append(" at ").append(location)
         if (isolated) append(", isolated")
+        alsoAt.forEach { append(", and at ").append(it) }
     }
 }
 

@@ -108,7 +108,7 @@ class ByterailsPluginFunctionalTest {
         assertEquals(TaskOutcome.FAILED, result.task(":byterailsCheck")?.outcome)
         assertTrue(result.output.contains("  EXCLUSIVE    uses java.util, which only com.acme.infra may use"), result.output)
         assertTrue(result.output.contains("rule     exclusive(\"java.util\") in pkg(\"com.acme.infra\") at ${path(dir, "byterails.kts")}:6"), result.output)
-        assertTrue(result.output.contains("fix      move the code to com.acme.infra, or turn the exclusive into a plain allow and add allow(\"java.util\") to pkg(\"com.acme.domain\")"), result.output)
+        assertTrue(result.output.contains("fix      move the code to com.acme.infra, or add exclusive(\"java.util\") to pkg(\"com.acme.domain\") to own it too"), result.output)
         assertTrue(result.output.contains("    ${path(dir, "src/main/java/com/acme/domain/OrderList.java")}  OrderList uses List in orders"), result.output)
         assertTrue(result.output.contains("byterails: 1 violation in 1 group, 3 classes, 2 packages"), result.output)
         assertTrue(result.output.contains("byterails: 1 violation, listed above; every reference is in ${path(dir, "build/reports/byterails/violations.json")}"), result.output)
@@ -382,7 +382,7 @@ class ByterailsPluginFunctionalTest {
             """
             byterails {
                 pkg("com.acme.a") { exclusive("java.util") }
-                pkg("com.acme.b") { exclusive("java.util") }
+                pkg("com.acme.b") { exclusive("java.util.concurrent") }
             }
             """,
             domain,
@@ -390,9 +390,9 @@ class ByterailsPluginFunctionalTest {
         val result = runner(dir).buildAndFail()
         assertTrue(result.output.contains("byterails: 1 problem in ${path(dir, "byterails.kts")}"), result.output)
         assertTrue(
-            result.output.contains("${path(dir, "byterails.kts")}:3: exclusive(\"java.util\") in pkg(\"com.acme.b\") clashes with exclusive(\"java.util\") in pkg(\"com.acme.a\") at ${path(dir, "byterails.kts")}:2; only one package can own it"),
+            result.output.contains("${path(dir, "byterails.kts")}:3: exclusive(\"java.util.concurrent\") in pkg(\"com.acme.b\") clashes with exclusive(\"java.util\") in pkg(\"com.acme.a\") at ${path(dir, "byterails.kts")}:2; packages can share the same prefix, not overlapping ones"),
             result.output,
         )
-        assertTrue(result.output.contains("      pkg(\"com.acme.b\") { exclusive(\"java.util\") }"), result.output)
+        assertTrue(result.output.contains("      pkg(\"com.acme.b\") { exclusive(\"java.util.concurrent\") }"), result.output)
     }
 }

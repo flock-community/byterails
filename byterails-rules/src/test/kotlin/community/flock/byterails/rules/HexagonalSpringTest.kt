@@ -1,6 +1,12 @@
 package community.flock.byterails.rules
 
 import community.flock.byterails.dsl.byterails
+import community.flock.byterails.model.Severity
+import community.flock.byterails.check.ViolationKind
+import community.flock.byterails.check.Checker
+import community.flock.byterails.analysis.Site
+import community.flock.byterails.analysis.Reference
+import community.flock.byterails.analysis.AnalyzedClass
 import community.flock.byterails.model.ClassName
 import community.flock.byterails.model.Prefix
 import community.flock.byterails.model.ResolvedRuleSet
@@ -137,5 +143,83 @@ class HexagonalSpringTest {
         }
         assertEquals(listOf("", "config"), sliced.packages.map { it.name })
         assertEquals(listOf("api", "domain.model"), sliced.sliceTemplate?.packages?.map { it.name }?.take(2))
+    }
+
+    /** The layout plus what a rules file adds for generated handler interfaces and a shared kernel. */
+    private val extended = byterails {
+        kotlin()
+        hexagonalSpring()
+        pkg("api") {
+            allowAnything()
+            exclusive(HexagonalSpring.SPRING_WEB_BIND)
+        }
+        pkg("reporting") { allowAnything() }
+        slice {
+            pkg("domain.ports") { allow("customers.domain.model") }
+        }
+    }.withSlices(listOf("orders", "customers")).withBasePackage("com.acme")
+
+    private fun cls(name: String, vararg uses: String) = AnalyzedClass(
+        ClassName.fromDotted(name), "${name.substringAfterLast('.')}.kt", 0, emptyList(),
+        uses.map { Reference(ClassName.fromDotted(it), Site.ClassHeader, null) },
+    )
+
+    @Test
+    fun `a package of the rules file owns the web annotations together with the controllers`() {
+        assertEquals(emptyList(), RuleSetValidator.validate(extended).filter { it.severity == Severity.ERROR })
+        val checker = Checker(extended)
+        val getMapping = "org.springframework.web.bind.annotation.GetMapping"
+        assertEquals(emptyList(), checker.checkClass(cls("com.acme.api.GetOrders", getMapping)))
+        assertEquals(emptyList(), checker.checkClass(cls("com.acme.orders.adapters.inbound.controllers.OrderController", getMapping)))
+        val other = checker.checkClass(cls("com.acme.reporting.Report", getMapping)).single()
+        assertEquals(ViolationKind.EXCLUSIVE, other.kind)
+        assertEquals(
+            "com.acme.reporting uses org.springframework.web.bind.annotation, which only " +
+                "com.acme.orders.adapters.inbound.controllers and 1 more slice, and com.acme.api may use",
+            other.headline,
+        )
+        assertEquals("from the hexagonalSpring rule set, and in pkg(\"com.acme.api\")", other.rule?.where)
+        assertEquals(
+            "move the code to com.acme.orders.adapters.inbound.controllers, or add exclusive(\"org.springframework.web.bind.annotation\") to pkg(\"reporting\") to own it too",
+            other.fix,
+        )
+    }
+
+    @Test
+    fun `the rules file opens the isolated domain to a shared kernel by declaring the package too`() {
+        val ports = ResolvedRuleSet(extended).declarations.single { it.name == "com.acme.orders.domain.ports" }
+        assertTrue(ports.isolated && ports.flat)
+        val checker = Checker(extended)
+        assertEquals(emptyList(), checker.checkClass(cls("com.acme.orders.domain.ports.OrderPort", "com.acme.customers.domain.model.Customer")))
+        // The other domain packages of the set are as they were, and so is everything the file did not name.
+        val model = checker.checkClass(cls("com.acme.orders.domain.model.Order", "com.acme.customers.domain.model.Customer")).single()
+        assertEquals(ViolationKind.NOT_ALLOWED, model.kind)
+        assertEquals("add pkg(\"domain.model\") { allow(\"customers.domain.model\") } to slice { }", model.fix)
+        val logging = checker.checkClass(cls("com.acme.orders.domain.ports.OrderPort", "org.slf4j.Logger")).single()
+        assertEquals("add allow(\"org.slf4j\") to pkg(\"domain.ports\") in slice { }", logging.fix)
+        assertEquals(listOf("[hexagonalSpring]", "[kotlin]", "com.acme.customers.domain.model"), logging.allows)
+    }
+
+    @Test
+    fun `a misspelled package of the layout is a warning, since it declares a new package`() {
+        val rules = byterails {
+            kotlin()
+            hexagonalSpring()
+            slice {
+                pkg("domain.modle") { allow("customers.domain.model") }
+            }
+        }.withSlices(listOf("orders", "customers")).withBasePackage("com.acme")
+        val result = Checker(rules).check(sequenceOf(cls("com.acme.orders.domain.model.Order")))
+        // Built in code the line has no location, so each slice reports its own; a rules file reports the line once.
+        assertEquals(2, result.warnings.size, result.warnings.toString())
+        val warning = result.warnings.first()
+        assertEquals(Severity.WARNING, warning.severity)
+        assertTrue(
+            warning.message.startsWith(
+                "pkg(\"orders.domain.modle\") declares com.acme.orders.domain.modle, which has no classes and is one edit away from " +
+                    "pkg(\"com.acme.orders.domain.model\") from the hexagonalSpring rule set, isolated",
+            ),
+            warning.message,
+        )
     }
 }

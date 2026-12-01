@@ -132,8 +132,29 @@ class DefaultRulesTest {
         assertTrue(customer.all { it.kind == ViolationKind.NOT_ALLOWED && it.target?.name == "fixtures.lib.messaging.EventBus" }, customer.toString())
         assertEquals(listOf("[hexagonal]"), customer[0].allows)
         assertEquals("the language baseline: kotlin, org.jetbrains.annotations, java.lang, java.util, java.time, java.math, java.text", customer[0].ruleSets["hexagonal"])
-        assertEquals("move the code; pkg(\"fixtures.slices.customers.domain\") comes from the hexagonal rule set and is isolated, so the rules file cannot widen it", customer[0].fix)
+        assertEquals("add pkg(\"domain\") { allow(\"fixtures.lib.messaging\") } to slice { }", customer[0].fix)
         assertEquals(emptyList(), result.violations.filter { it.className.name == "fixtures.slices.orders.domain.Order" })
+    }
+
+    @Test
+    fun `the rules file adds to the domain of the rule set by declaring it too`() {
+        val rules = byterails {
+            allow("kotlin")
+            allow("java.lang")
+            allow("org.jetbrains.annotations")
+            pkg("fixtures.lib")
+            slice {
+                hexagonal()
+                pkg("domain") { allow("fixtures.lib.messaging") }
+            }
+        }.withSlices(listOf("fixtures.slices.orders", "fixtures.slices.customers"))
+        val domain = ResolvedRuleSet(rules).declarations.single { it.name == "fixtures.slices.customers.domain" }
+        assertTrue(domain.isolated, "the file adds rules and cannot lift the isolation")
+        assertTrue(domain.written)
+        assertEquals("default:hexagonal", domain.group)
+        assertEquals(Hexagonal.build().sliceTemplate!!.packages.single().rules.map { it.prefix.name } + "fixtures.lib.messaging", domain.rules.map { it.prefix.name })
+        val result = Checker(rules).check(ClassDirScanner.scan(Fixtures.classDirs))
+        assertEquals(emptyList(), result.violations.filter { it.className.name == "fixtures.slices.customers.domain.Customer" })
     }
 
     @Test

@@ -206,7 +206,7 @@ class ReportersTest {
             allows = listOf("[hexagonal]"),
             ruleSets = mapOf("hexagonal" to "the language baseline: kotlin, java.lang"),
             declaration = DeclarationRef("com.acme.domain", "pkg(\"com.acme.domain\")", null, flat = false, isolated = true, ruleSet = "hexagonal"),
-            fix = "move the code; pkg(\"com.acme.domain\") comes from the hexagonal rule set and is isolated, so the rules file cannot widen it",
+            fix = "add pkg(\"domain\") { allow(\"org.springframework.web.client\") } to the rules file",
         )
         val warning = ConfigProblem(Severity.WARNING, "packages depend on each other in a cycle: a -> b -> a", SourceLocation("byterails.kts", 7))
         val lines = ConsoleReporter.render(CheckResult(listOf(fromSet, fromSet.copy(target = ClassName.fromDotted("org.springframework.web.client.RestClient"))), 2, 1, listOf(warning)))
@@ -216,7 +216,7 @@ class ReportersTest {
                 "  declared pkg(\"com.acme.domain\") from the hexagonal rule set, isolated",
                 "  may use  [hexagonal]",
                 "  NOT ALLOWED  uses org.springframework.web.client, which no rule allows",
-                "    fix      move the code; pkg(\"com.acme.domain\") comes from the hexagonal rule set and is isolated, so the rules file cannot widen it",
+                "    fix      add pkg(\"domain\") { allow(\"org.springframework.web.client\") } to the rules file",
                 "    OrderService.kt:42,44  OrderService uses RestClient in place, client (+1 generated member)",
                 "    OrderService.kt:42,44  OrderService uses RestTemplate in place, client (+1 generated member)",
                 "",

@@ -94,7 +94,7 @@ class BasePackageTest {
         assertEquals(
             listOf(
                 "add allow(\"application\") to pkg(\"domain\")",
-                "move the code to com.acme.application, or turn the exclusive into a plain allow and add allow(\"org.jooq\") to pkg(\"domain\")",
+                "move the code to com.acme.application, or add exclusive(\"org.jooq\") to pkg(\"domain\") to own it too",
                 "add allow(\"org.slf4j\") to pkg(\"domain\")",
             ),
             domain.map { it.fix },

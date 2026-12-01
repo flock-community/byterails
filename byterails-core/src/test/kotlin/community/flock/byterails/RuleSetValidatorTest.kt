@@ -23,13 +23,38 @@ class RuleSetValidatorTest {
     }
 
     @Test
-    fun `duplicate declarations are errors`() {
+    fun `a package declared twice is one declaration, and takes one naming block`() {
+        assertEquals(
+            emptyList(),
+            errors {
+                pkg("com.acme.domain") { naming { endsWith("Order") } }
+                pkg("com.acme.domain") { allow("java.time") }
+            },
+        )
         val errors = errors {
-            pkg("com.acme.domain")
-            pkg("com.acme.domain")
+            pkg("com.acme.domain") { naming { endsWith("Order") } }
+            pkg("com.acme.domain") { naming { endsWith("Line") } }
         }
         assertEquals(1, errors.size)
-        assertTrue(errors[0].contains("declared twice"), errors[0])
+        assertTrue(errors[0].contains("pkg(\"com.acme.domain\") has two naming blocks"), errors[0])
+    }
+
+    @Test
+    fun `packages that claim the same prefix own it together`() {
+        assertEquals(
+            emptyList(),
+            errors {
+                pkg("com.acme.a") { exclusive("org.jooq") }
+                pkg("com.acme.b") { exclusive("org.jooq") }
+            },
+        )
+        val dead = errors {
+            pkg("com.acme.a") { exclusive("org.jooq") }
+            pkg("com.acme.b") { exclusive("org.jooq") }
+            pkg("com.acme.c") { allow("org.jooq") }
+        }
+        assertEquals(1, dead.size)
+        assertTrue(dead[0].contains("pkg(\"com.acme.a\") and pkg(\"com.acme.b\") owns it"), dead[0])
     }
 
     @Test
@@ -145,10 +170,10 @@ class RuleSetValidatorTest {
     @Test
     fun `validate throws on errors and returns warnings`() {
         val error = assertFailsWith<ConfigException> {
-            Byterails.validate(byterails { pkg("a"); pkg("a") })
+            Byterails.validate(byterails { pkg("a") { exclusive("org.jooq") }; pkg("b") { exclusive("org.jooq.impl") } })
         }
         assertTrue(error.message!!.startsWith("byterails: 1 problem in the rules"), error.message)
-        assertTrue(error.message!!.contains("pkg(\"a\") is declared twice"), error.message)
+        assertTrue(error.message!!.contains("exclusive(\"org.jooq.impl\") in pkg(\"b\") clashes with exclusive(\"org.jooq\") in pkg(\"a\")"), error.message)
         val warnings = Byterails.validate(byterails { allow("kotlin.collections") })
         assertEquals(1, warnings.size)
     }
