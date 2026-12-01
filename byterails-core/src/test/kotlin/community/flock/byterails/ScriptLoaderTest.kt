@@ -83,10 +83,11 @@ class ScriptLoaderTest {
         val ruleSet = ScriptLoader.load(file)
         assertEquals(emptyList(), ruleSet.packages, "the malformed declaration is left out")
         val error = assertFailsWith<ConfigException> { Byterails.load(file) }
+        val path = file.absoluteFile.normalize().path
         assertEquals(
             listOf(
-                "byterails: 1 problem in byterails.kts",
-                "  byterails.kts:2: pkg(\"com.acme.domain.\") must not start or end with a dot",
+                "byterails: 1 problem in $path",
+                "  $path:2: pkg(\"com.acme.domain.\") must not start or end with a dot",
                 "      pkg(\"com.acme.domain.\")",
             ),
             error.message!!.lines(),
@@ -105,16 +106,17 @@ class ScriptLoaderTest {
             """,
         )
         val error = assertFailsWith<ConfigException> { Byterails.load(file) }
+        val path = file.absoluteFile.normalize().path
         assertEquals(ConfigPhase.RULES, error.phase)
         assertEquals(
             listOf(
-                "byterails.kts:2: pkg(\"com.acme.\") must not start or end with a dot",
-                "byterails.kts:3: endsWith(\"\") is empty; give it some text",
-                "byterails.kts:4: pkg(\"com.acme.a\") is declared twice; the first is at byterails.kts:3",
+                "$path:2: pkg(\"com.acme.\") must not start or end with a dot",
+                "$path:3: endsWith(\"\") is empty; give it some text",
+                "$path:4: pkg(\"com.acme.a\") is declared twice; the first is at $path:3",
             ),
             error.problems.map { it.toString() },
         )
-        assertTrue(error.message!!.startsWith("byterails: 3 problems in byterails.kts"), error.message)
+        assertTrue(error.message!!.startsWith("byterails: 3 problems in $path"), error.message)
     }
 
     @Test
@@ -178,10 +180,11 @@ class ScriptLoaderTest {
             """,
         )
         val error = assertFailsWith<ConfigException> { Byterails.load(file) }
+        val path = file.absoluteFile.normalize().path
         assertEquals(
             listOf(
-                "byterails: 1 problem in byterails.kts",
-                "  byterails.kts:3: exclusive(\"org.jooq\") in pkg(\"com.acme.b\") clashes with exclusive(\"org.jooq\") in pkg(\"com.acme.a\") at byterails.kts:2; only one package can own it",
+                "byterails: 1 problem in $path",
+                "  $path:3: exclusive(\"org.jooq\") in pkg(\"com.acme.b\") clashes with exclusive(\"org.jooq\") in pkg(\"com.acme.a\") at $path:2; only one package can own it",
                 "      pkg(\"com.acme.b\") { exclusive(\"org.jooq\") }",
             ),
             error.message!!.lines(),

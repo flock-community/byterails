@@ -25,6 +25,7 @@ internal object ToolRunner {
     /**
      * @param out the lines every run prints, and any note about the tool itself.
      * @param detail the verbose lines, when the core on the classpath produces them.
+     * @param sourceDirs the source directories of the classes, so a violation names its source file by full path.
      * @param verbose whether [detail] reaches the developer, so an older core can say that it does not produce them.
      */
     fun run(
@@ -41,6 +42,7 @@ internal object ToolRunner {
         module: String?,
         modules: List<ModuleSpec>,
         verbose: Boolean,
+        sourceDirs: List<File>,
         out: Consumer<String>,
         detail: Consumer<String>,
     ): Int {
@@ -69,6 +71,7 @@ internal object ToolRunner {
         options["verboseSwitch"] = VERBOSE_SWITCH
         options["verbose"] = verbose
         options["baseRules"] = java.util.ArrayList(baseRules)
+        options["sourceDirs"] = java.util.ArrayList(sourceDirs)
         val previous = Thread.currentThread().contextClassLoader
         Thread.currentThread().contextClassLoader = loader
         try {

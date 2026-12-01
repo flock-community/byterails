@@ -6,7 +6,7 @@ import java.io.File
 import kotlin.system.exitProcess
 
 /**
- * `java -cp ... community.flock.byterails.cli.Main --rules byterails.kts --classes build/classes/kotlin/main [--classes ...]
+ * `java -cp ... community.flock.byterails.cli.Main --rules byterails.kts --classes build/classes/kotlin/main [--classes ...] [--sources src/main/kotlin]
  * [--base-package com.acme] [--slices orders,customers] [--base-rules kotlin] [--default-rules hexagonal] [--report build/byterails.json] [--cache build/byterails-cache]
  * [--report-only] [--verbose]`
  *
@@ -22,6 +22,7 @@ object Main {
         val classes = mutableListOf<File>()
         var report: File? = null
         var cache: File? = null
+        val sources = mutableListOf<File>()
         var basePackage: String? = null
         var slices: List<String>? = null
         var baseRules: List<String>? = null
@@ -34,6 +35,7 @@ object Main {
                 "--rules" -> rules = File(args.getOrNull(++i) ?: usage("--rules needs a file"))
                 "--classes" -> classes += (args.getOrNull(++i) ?: usage("--classes needs a directory")).split(File.pathSeparator).map(::File)
                 "--report" -> report = File(args.getOrNull(++i) ?: usage("--report needs a file"))
+                "--sources" -> sources += (args.getOrNull(++i) ?: usage("--sources needs a directory")).split(File.pathSeparator).map(::File)
                 "--cache" -> cache = File(args.getOrNull(++i) ?: usage("--cache needs a directory"))
                 "--base-package" -> basePackage = args.getOrNull(++i) ?: usage("--base-package needs a package")
                 "--slices" -> slices = (args.getOrNull(++i) ?: usage("--slices needs a comma-separated list")).split(',')
@@ -51,6 +53,7 @@ object Main {
         val options = java.util.HashMap<String, Any?>()
         options[ByterailsRunner.VERBOSE_SWITCH] = "--verbose"
         options[ByterailsRunner.VERBOSE] = verbose
+        options[ByterailsRunner.SOURCE_DIRS] = java.util.ArrayList(sources)
         options[ByterailsRunner.BASE_RULES] = baseRules?.let { java.util.ArrayList(it) }
         val count = try {
             ByterailsRunner.run(rules, classes, report, cache, basePackage, slices, defaultRules, null, null, null, options, { println(it) }) { line ->
@@ -72,7 +75,7 @@ object Main {
     private fun usage(problem: String?): Nothing {
         if (problem != null) System.err.println("byterails: $problem")
         System.err.println(
-            "usage: byterails --rules byterails.kts --classes <dir>[:<dir>...] [--base-package <package>] [--slices <a,b>] [--base-rules <a,b>] [--default-rules <a,b>] " +
+            "usage: byterails --rules byterails.kts --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--base-rules <a,b>] [--default-rules <a,b>] " +
                 "[--report <file>] [--cache <dir>] [--report-only] [--verbose]",
         )
         exitProcess(2)

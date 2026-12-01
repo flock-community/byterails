@@ -300,7 +300,7 @@ class ModulesTest {
     }
 
     @Test
-    fun `module rules files are loaded next to the root file and named by their path`() {
+    fun `module rules files are loaded next to the root file and named by their full path`() {
         val dir = Files.createTempDirectory("byterails-modules").toFile()
         File(dir, "byterails.kts").writeText(
             """
@@ -322,16 +322,17 @@ class ModulesTest {
         )
         val modules = listOf(ModuleConfiguration("orders", ordersFile), ModuleConfiguration("customers", File(dir, "customers/byterails.kts")))
         val loaded = Byterails.load(File(dir, "byterails.kts"), null, "com.acme", null, null, modules, "customers", dir)
+        val root = dir.absoluteFile.normalize().path
         val domain = loaded.ruleSet.packages.first { it.name == "com.acme.orders.domain" }
-        assertEquals("orders/byterails.kts:4", domain.rules.single().location.toString())
-        assertEquals("orders/byterails.kts:4", domain.location.toString())
+        assertEquals("$root/orders/byterails.kts:4", domain.rules.single().location.toString())
+        assertEquals("$root/orders/byterails.kts:4", domain.location.toString())
         val customersRoot = loaded.ruleSet.packages.first { it.name == "com.acme.customers" }
-        assertEquals("orders/byterails.kts:2", customersRoot.rules.single().location.toString())
-        assertEquals("byterails.kts:3", loaded.ruleSet.packages.first { it.name == "com.acme.common" }.location.toString())
+        assertEquals("$root/orders/byterails.kts:2", customersRoot.rules.single().location.toString())
+        assertEquals("$root/byterails.kts:3", loaded.ruleSet.packages.first { it.name == "com.acme.common" }.location.toString())
 
         File(dir, "customers/byterails.kts").apply { parentFile.mkdirs() }.writeText("byterails {\n    pkg(\"domain\") { exclusive(\"java.util\") }\n}\n")
         val clash = assertFailsWith<ConfigException> { Byterails.load(File(dir, "byterails.kts"), null, "com.acme", null, null, modules, "customers", dir) }
-        assertTrue(clash.message!!.contains("customers/byterails.kts:2: exclusive(\"java.util\") in pkg(\"com.acme.customers.domain\") clashes with exclusive(\"java.util\") in pkg(\"com.acme.orders.domain\") at orders/byterails.kts:4; only one package can own it"), clash.message)
+        assertTrue(clash.message!!.contains("$root/customers/byterails.kts:2: exclusive(\"java.util\") in pkg(\"com.acme.customers.domain\") clashes with exclusive(\"java.util\") in pkg(\"com.acme.orders.domain\") at $root/orders/byterails.kts:4; only one package can own it"), clash.message)
         assertTrue(clash.message!!.contains("      pkg(\"domain\") { exclusive(\"java.util\") }"), clash.message)
 
         val absentRoot = Byterails.load(File(dir, "missing.kts"), null, "com.acme", null, null, listOf(ModuleConfiguration("orders", ordersFile)), "orders", dir)

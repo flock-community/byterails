@@ -60,6 +60,7 @@ class ByterailsPlugin : Plugin<Project> {
             val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
             check.configure { task ->
                 task.classDirs.from(sourceSets.named("main").map { it.output.classesDirs })
+                task.sourceDirs.from(sourceSets.named("main").map { it.allSource.sourceDirectories })
             }
             project.tasks.named("check") { it.dependsOn(check) }
         }

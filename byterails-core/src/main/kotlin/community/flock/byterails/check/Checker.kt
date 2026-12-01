@@ -135,7 +135,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         return when (decision) {
             is Decision.Exclusive -> {
                 val group = decision.group
-                val texts = Messages.exclusive(cls.name, target, group.ownerDescription, group.owners[0].name, declared)
+                val texts = Messages.exclusive(cls.name, target, group.ownerDescription, group.owners[0].name, declared, writtenAllow(target), written(declared))
                 Violation(
                     ViolationKind.EXCLUSIVE, cls.name, target, ruleRef(group.rule, group.owners[0]), occurrences, emptyList(), declared, null,
                     cls.sourceFile, texts.message, texts.headline, texts.fix, owner = owner, clause = texts.clause,
@@ -150,7 +150,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
                 )
             }
             is Decision.NotAllowed -> {
-                val texts = Messages.notAllowed(cls.name, target, declared)
+                val texts = Messages.notAllowed(cls.name, target, declared, writtenAllow(target), written(declared))
                 Violation(
                     ViolationKind.NOT_ALLOWED, cls.name, target, null, occurrences, decision.allows, declared, null,
                     cls.sourceFile, texts.message, texts.headline, texts.fix, decision.hint, decision.ruleSets, owner, texts.clause,
@@ -197,12 +197,39 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             .filter { cls.name.packageName.startsWith(it.name + ".") || it.prefix.coversPackage(cls.name.packageName) }
             .maxByOrNull { it.prefix.depth }
             ?.let(::declarationRef)
-        val texts = Messages.undeclared(cls.name, nearest)
+        val texts = Messages.undeclared(cls.name, nearest, writtenDeclaration(cls.name.packageName))
         return Violation(
             ViolationKind.UNDECLARED_PACKAGE, cls.name, null, null, emptyList(), emptyList(), nearest, null,
             cls.sourceFile, texts.message, texts.headline, texts.fix, owner = ownerOf(cls), clause = texts.clause,
         )
     }
+
+    /** [packageName] without the base package, or null when it does not lie beneath it. */
+    private fun relativeToBase(packageName: String): String? {
+        val base = ruleSet.basePackage?.name ?: return null
+        return packageName.removePrefix("$base.").takeIf { it != packageName && it.isNotEmpty() }
+    }
+
+    /**
+     * The package of [target] as an allow in the rules file names it. A rule is read relative to the
+     * base package only when it then points into the declared packages, so only then is the short form right.
+     */
+    private fun writtenAllow(target: ClassName): String {
+        val used = Messages.targetPackage(target)
+        val short = relativeToBase(target.packageName) ?: return used
+        val prefix = Prefix.parse(target.packageName)
+        return if (ruleSet.packages.any { it.touches(prefix) }) short else used
+    }
+
+    /** The declaration of [packageName] as the rules file would write it: every declaration is relative to the base package. */
+    private fun writtenDeclaration(packageName: String): String = when {
+        packageName.isNotEmpty() && packageName == ruleSet.basePackage?.name -> "basePackage { }"
+        else -> "pkg(\"${relativeToBase(packageName) ?: packageName.ifEmpty { "(default)" }}\")"
+    }
+
+    /** A declaration the user wrote with `pkg`, as the rules file writes it; any other as a message names it. */
+    private fun written(declaration: DeclarationRef): String =
+        if (declaration.ruleSet == null && declaration.text == "pkg(\"${declaration.name}\")") writtenDeclaration(declaration.name) else declaration.text
 
     private fun ruleRef(rule: Rule, origin: PackageDeclaration?) =
         RuleRef(rule.text, origin?.name, rule.location, origin?.text, PredefinedRuleSet.of(rule)?.id)

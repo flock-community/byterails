@@ -1,6 +1,7 @@
 package community.flock.byterails
 
 import community.flock.byterails.analysis.ClassDirScanner
+import community.flock.byterails.analysis.SourceFiles
 import community.flock.byterails.check.CheckResult
 import community.flock.byterails.check.Checker
 import community.flock.byterails.model.ConfigException
@@ -49,8 +50,8 @@ object Byterails {
      *
      * @param modules every module of the build, this one included; see [ModuleConfiguration].
      * @param module the module whose classes are checked, or null for a project outside the modules.
-     * @param rootDir the root directory of the build; rules files under it are named by their relative
-     *   path in locations and messages, so a violation says which `byterails.kts` it means.
+     * @param rootDir the root directory of the build. Rules files are named by their full path in
+     *   locations and messages, so a violation says which `byterails.kts` it means.
      */
     fun load(
         rulesFile: File?,
@@ -70,7 +71,7 @@ object Byterails {
             rulesFile != null && rulesFile.isFile -> ScriptLoader.load(rulesFile, scriptCacheDir, displayName(rulesFile))
             defaults.isNotEmpty() || bases.isNotEmpty() || modules.isNotEmpty() -> RuleSet(emptyList(), emptyList())
             rulesFile == null -> throw ConfigException("no rules file is configured and no base or default rules are set; add a byterails.kts or set baseRules or defaultRules", phase = ConfigPhase.SETTINGS)
-            else -> throw ConfigException("the rules file ${rulesFile.path} does not exist", phase = ConfigPhase.SETTINGS)
+            else -> throw ConfigException("the rules file ${rulesFile.absoluteFile.normalize().path} does not exist", phase = ConfigPhase.SETTINGS)
         }
         val sliced = slices.orEmpty().any { it.isNotBlank() }
         val moduleRules = modules.map { configuration ->
@@ -106,14 +107,11 @@ object Byterails {
     data class Loaded(val ruleSet: RuleSet, val warnings: List<ConfigProblem>)
 
     /**
-     * How a rules file is named in locations and messages: its path relative to the root of the build
-     * when it lies under it, so a build with several files tells them apart, else its bare name.
+     * How a rules file is named in locations and messages: its full path, which a console turns into a
+     * link and which tells the files of a build with several apart.
      */
-    fun displayName(file: File, rootDir: File?): String {
-        val root = rootDir?.absoluteFile?.normalize() ?: return file.name
-        val relative = file.absoluteFile.normalize().relativeToOrNull(root)?.invariantSeparatorsPath
-        return if (relative == null || relative.startsWith("..")) file.name else relative
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun displayName(file: File, rootDir: File?): String = file.absoluteFile.normalize().path
 }
 
 /**
@@ -142,6 +140,12 @@ object ByterailsRunner {
     /** The option that holds the ids of the base rule sets of the root project, a list of String. */
     const val BASE_RULES = "baseRules"
 
+    /**
+     * The option that holds the source directories of the classes, a list of File. With them a violation
+     * names its source file by full path, which a console turns into a link; without them by file name.
+     */
+    const val SOURCE_DIRS = "sourceDirs"
+
     /** The option that says whether the detail consumer reaches the user; informational. */
     const val VERBOSE = "verbose"
 
@@ -160,7 +164,7 @@ object ByterailsRunner {
     /**
      * The entry point for a build with modules.
      *
-     * @param rootDir the root directory of the build, for naming rules files by their relative path.
+     * @param rootDir the root directory of the build.
      * @param module the module whose classes [classDirs] hold, or null for a project outside the modules.
      * @param modules every module of the build, each a map with the keys `name` (a String), `rulesFile`
      *   (a File, or absent), `slices`, `defaultRules` and `baseRules` (lists of String, or absent); JDK types only, so
@@ -186,7 +190,7 @@ object ByterailsRunner {
      *
      * @param options [VERBOSE_SWITCH], how the running tool turns verbose output on (`--verbose`,
      *   `-Pbyterails.verbose=true`, `-Dbyterails.verbose=true`), [VERBOSE], whether [detail] is shown,
-     *   and [BASE_RULES], the base rule sets of the root project.
+     *   [BASE_RULES], the base rule sets of the root project, and [SOURCE_DIRS], where the sources of the classes lie.
      * @param out the lines every run prints: the grouped violations and the summary.
      * @param detail the verbose lines: the run's settings, every reference on one line with the names as
      *   the class file spells them, and the rules in effect for every package with a violation. The build
@@ -223,7 +227,10 @@ object ByterailsRunner {
         val currentModule = module?.takeIf { it.isNotBlank() }
         val loaded = Byterails.load(rulesFile, scriptCacheDir, basePackage, slices, defaultRules, configurations, currentModule, rootDir, baseRules)
         describeRun(rulesFile, classDirs, basePackage, slices, baseRules, defaultRules, rootDir, currentModule, configurations).forEach(detail::accept)
-        val result = Checker(loaded.ruleSet, loaded.warnings).check(ClassDirScanner.scan(classDirs))
+        @Suppress("UNCHECKED_CAST")
+        val sources = SourceFiles((options[SOURCE_DIRS] as? List<File>).orEmpty())
+        val classes = ClassDirScanner.scan(classDirs).map { it.copy(sourceFile = sources.resolve(it)) }
+        val result = Checker(loaded.ruleSet, loaded.warnings).check(classes)
         VerboseReporter.render(result).forEach(detail::accept)
         ConsoleReporter.render(result, options[VERBOSE_SWITCH] as? String ?: "--verbose").forEach(out::accept)
         if (reportFile != null) {
@@ -262,7 +269,7 @@ object ByterailsRunner {
         return listOf(
             "byterails: rules    ${rules.joinToString("; ")}",
             "byterails: build    ${build.takeIf { it.isNotEmpty() }?.joinToString("; ") ?: "no base package, slices or modules"}",
-            "byterails: classes  ${classDirs.joinToString(", ") { it.path }}",
+            "byterails: classes  ${classDirs.joinToString(", ") { it.absoluteFile.normalize().path }}",
         )
     }
 }
