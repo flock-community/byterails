@@ -14,9 +14,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # The Maven step downloads its plugins from Maven Central, which answers 429 when it is busy;
+          # with the repository cached a run only fetches what a changed pom adds.
+          cache: maven
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew build publishToMavenLocal --no-daemon
-      - run: mvn -B -f byterails-maven-plugin/pom.xml verify
+      # Retry a download that Maven Central refuses with 429 or 503 before failing the build.
+      - run: mvn -B -f byterails-maven-plugin/pom.xml verify -Daether.connector.http.retryHandler.count=5 -Daether.connector.http.retryHandler.serviceUnavailable=429,503
       - uses: actions/upload-artifact@v7
         if: always()
         with:
