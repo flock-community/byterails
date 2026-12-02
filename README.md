@@ -110,10 +110,10 @@ byterails {
 
 | Concept | Meaning |
 | --- | --- |
-| `pkg("a.b")` | The package `a.b` and its sub-packages may exist. A class in a package no declaration covers is a violation. The subtree may always reference itself. |
+| `pkg("a.b")` | The package `a.b` and its sub-packages may exist. A class in a package no declaration covers is a violation. The subtree may always reference itself. A package declared more than once is one declaration with the rules of all of them, see [Adding to a rule set](#adding-to-a-rule-set). |
 | `allow("x.y")` | Classes in this subtree may reference anything under `x.y`. Local to the subtree; says nothing about other packages. |
 | `deny("x.y")` | Classes in this subtree may not reference anything under `x.y`. Deny wins over allow, whatever the prefix length and wherever it was declared. |
-| `exclusive("x.y")` | An allow for this subtree plus a deny for every other declared package. It belongs in a `pkg` block; at the top of the file it is an error, since no package would own it. Two packages claiming overlapping prefixes is an error at load time, unless one lies inside the other and claims part of what the outer one owns. |
+| `exclusive("x.y")` | An allow for this subtree plus a deny for every other declared package. It belongs in a `pkg` block; at the top of the file it is an error, since no package would own it. Packages that claim the same prefix own it together: each of them may use it and no other package may. Claims on overlapping prefixes that are not the same are an error at load time, unless one lies inside the other and claims part of what the outer one owns. |
 | Inheritance | A package's effective rules are its own plus those of every enclosing declaration and the root block. A child may add allows and may deny what it inherited. `isolated()` and `flat()` cut the chain, as described below. |
 | Matching | Prefixes match on dot boundaries: `com.acme.domain` covers `com.acme.domain.model`, not `com.acme.domainservice`. A prefix may name a class: `deny("java.lang.System")` covers that class and its nested classes. |
 | `naming { }` | Patterns on the simple class name: `endsWith("x")`, `startsWith("x")` and `matches("regex")`, where the regular expression must match the whole name. A class passes when one pattern matches. A declaration takes one naming block, and a package without one uses that of the nearest enclosing declaration. Nested classes, compiler-generated classes, `package-info` and classes carrying an annotation named `Generated` that is kept in the class file are skipped. |
@@ -126,8 +126,8 @@ Every reference from a class in package P to a type T is decided in this order: 
 declaration, T exclusive to another package, a deny in P's effective rules, an allow in P's effective
 rules, otherwise not allowed. The last branch is what makes byterails a whitelist.
 
-A rules file calls `byterails { }` once. The file is validated before any class file is read. Duplicate
-declarations, clashing exclusives, an exclusive at the top of the file, allows that can never apply
+A rules file calls `byterails { }` once. The file is validated before any class file is read. Two naming
+blocks for one package, clashing exclusives, an exclusive at the top of the file, allows that can never apply
 because a deny or another package's exclusive covers them, malformed prefixes, a naming block that is
 empty, repeated or holds an invalid regular expression, and a second `slice { }` block fail the build,
 every problem of the file in one run, each with the line it is on. Cycles between declared packages and
@@ -138,8 +138,8 @@ printed as `byterails: warning: ...` and counted in the summary line, and the ch
 byterails: 2 problems in byterails.kts
   byterails.kts:7: allow("java.util.concurrent") in pkg("com.acme.domain") can never apply: it is shadowed by deny("java.util") in the root block at byterails.kts:4, and deny always wins
       allow("java.util.concurrent")
-  byterails.kts:17: pkg("com.acme.domain") is declared twice; the first is at byterails.kts:6
-      pkg("com.acme.domain")
+  byterails.kts:17: pkg("com.acme.domain") has two naming blocks; the first is at byterails.kts:6, and a package takes one
+      pkg("com.acme.domain") { naming { endsWith("Entity") } }
 ```
 
 A file that does not compile prints the compiler's messages the same way, with the column and a caret;
@@ -251,7 +251,7 @@ byterails {
 | --- | --- |
 | `module` | A build setting: the project's classes belong to `com.acme.orders`, and no other project may put classes there. A project without one is checked against the root file alone, as before. |
 | The module root | Declared implicitly and covers the whole subtree, like a slice root. The top-level `allow` and `deny` of the module file are its rules, inherited by the module's packages, with the root file's root block inherited underneath. |
-| Declarations | `pkg("domain")` in the module file is `com.acme.orders.domain`. A rule prefix follows when it points into the module's declared packages, so `allow("api")` means `com.acme.orders.api`, while `allow("common")` is left for the base package to place. The root file may declare packages inside a module; the module file may not declare one the root file declared. |
+| Declarations | `pkg("domain")` in the module file is `com.acme.orders.domain`. A rule prefix follows when it points into the module's declared packages, so `allow("api")` means `com.acme.orders.api`, while `allow("common")` is left for the base package to place. The root file may declare packages inside a module; a package both files declare has the rules of both. |
 | `exported("api")` | Every other module may reference `com.acme.orders.api`. Nothing else crosses a module boundary unless the root file allows it, and a package the root file declares gets no export. |
 | `slice { }` | The slices of a module are configured on the module's project and lie under the module: `com.acme.orders.eu`, `com.acme.orders.us`. |
 | `baseRules` | On the root project the base rules reach every package of the build, the modules included. On a module project they apply under the module. |
@@ -397,7 +397,7 @@ byterails: package com.acme.sales.domain: 1 violation
   declared pkg("com.acme.sales.domain") from the hexagonal rule set, isolated
   may use  [hexagonal]
   NOT ALLOWED  uses java.net, which no rule allows
-    fix      move the code; pkg("com.acme.sales.domain") comes from the hexagonal rule set and is isolated, so the rules file cannot widen it
+    fix      add pkg("domain") { allow("java.net") } to slice { }
     Leak.java  Leak uses URI in endpoint
 
 byterails: [hexagonal] stands for the language baseline: kotlin, org.jetbrains.annotations, java.lang, java.util, java.time, java.math, java.text
@@ -433,8 +433,9 @@ top-level functions passes as `OrderPortKt`. Everything except the domain inheri
 and the slice root, which is how a rules file widens the layout: `allow("org.slf4j")` in `slice { }`
 reaches every adapter, and a sub-package declaration such as `pkg("adapters.inbound.kafka") {
 allow("org.springframework.kafka") }` gives one adapter what only it needs. The domain is isolated
-and flat, so it cannot be widened; a logging library the domain needs is not expressible with this
-rule set. The slice root is declared as always, so a class directly in `<slice>` or `<slice>.domain`
+and flat, so nothing it inherits can widen it. What the domain needs on top, a logging library or the
+model of a shared kernel, the rules file adds by declaring the package too, see
+[Adding to a rule set](#adding-to-a-rule-set). The slice root is declared as always, so a class directly in `<slice>` or `<slice>.domain`
 is not undeclared; it gets the slice root's rules, which allow nothing of the domain.
 
 What source-level guardrails for this layout usually check and this rule set does not: rules conditioned on annotations, supertypes
@@ -478,9 +479,9 @@ byterails {
 Every other package of the application is undeclared and reported as such until the rules file lists
 it, which is the whitelist doing its job. Without `slices` the same configuration declares one
 `com.acme.domain`. A Java project uses `java` as its base rules instead of `kotlin`. `./gradlew byterailsCheck` runs the
-check, and `check` depends on it. In a violation of a package that a rule set declared without
-isolating it, the `fix` row points at where the package inherits from, the root block or `slice { }`,
-since the declaration itself cannot be edited.
+check, and `check` depends on it. In a violation of a package that a rule set declared,
+the `fix` row names the declaration to add to the rules file, `add pkg("domain") { allow("java.net") } to slice { }`,
+or the one to add the rule to when the file declares the package already.
 
 With a rules file present, the base and default rules are added to it. The file describes the rest of the
 structure and the rule sets supply the standard-library allows and the domain:
@@ -503,8 +504,53 @@ byterails {
 }
 ```
 
-Declaring `domain` in the file as well would be a duplicate declaration and fails at load time; the
-rule set owns it.
+Declaring `domain` in the file as well adds to the package of the rule set, as the next section describes.
+
+### Adding to a rule set
+
+A rule set is a default, and a project adds to it in the rules file with the words it already has.
+A package declared more than once is one declaration, and a prefix that more than one package claims
+with `exclusive` is owned by those packages together:
+
+```kotlin
+// byterails.kts
+byterails {
+    kotlin()
+    hexagonalSpring()
+
+    // Handler interfaces generated from an API contract, with the mapping annotations on them.
+    pkg("api") {
+        allowAnything()
+        exclusive("org.springframework.web.bind.annotation")
+    }
+
+    slice {
+        pkg("domain.model") { allow("common.domain.model") }    // a shared kernel
+        pkg("domain.ports") { allow("common.domain.model") }
+    }
+}
+```
+
+| Concept | Meaning |
+| --- | --- |
+| A package declared more than once | One declaration with the `allow`, `deny` and `exclusive` rules of all of them: a rule set's and the file's, two in one file, the root file's and a module file's. |
+| `isolated()` and `flat()` | Hold when one of the declarations says so. The file cannot lift them from a package of a rule set, so `domain.model` above still inherits nothing; the allow in its own block is what reaches it. |
+| `naming { }` | One block per package. A second one is an error at load time, also when the first comes from a rule set. |
+| An exclusive claimed more than once | Exclusive to the packages that claim it. Above, the web annotations belong to the controllers of every slice and to `api`, and to nothing else. The claims must name the same prefix; overlapping prefixes still clash. |
+
+The output names every place. A package the file declares next to a rule set reads
+`declared pkg("com.acme.orders.domain.ports") from the hexagonalSpring rule set, isolated, and at /work/shop/byterails.kts:14`,
+and a shared exclusive reads
+`rule     exclusive("org.springframework.web.bind.annotation") from the hexagonalSpring rule set, and in pkg("com.acme.api") at /work/shop/byterails.kts:8`.
+In the JSON report these are `alsoAt` on the declaration and `sharedWith` on the rule.
+
+Because declaring a package again is no error, a misspelled name declares a new package and its rules
+never reach the one that was meant. A package the file declares that holds no class and whose name is
+one edit away from another declared package is therefore a warning:
+
+```
+byterails: warning: /work/shop/byterails.kts:14: pkg("domain.modle") declares com.acme.orders.domain.modle, which has no classes and is one edit away from pkg("com.acme.orders.domain.model") from the hexagonalSpring rule set, isolated; if that package was meant, correct the name, because the rules of this block do not reach it
+```
 
 ### Maven
 

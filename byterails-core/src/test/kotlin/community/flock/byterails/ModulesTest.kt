@@ -330,10 +330,10 @@ class ModulesTest {
         assertEquals("$root/orders/byterails.kts:2", customersRoot.rules.single().location.toString())
         assertEquals("$root/byterails.kts:3", loaded.ruleSet.packages.first { it.name == "com.acme.common" }.location.toString())
 
-        File(dir, "customers/byterails.kts").apply { parentFile.mkdirs() }.writeText("byterails {\n    pkg(\"domain\") { exclusive(\"java.util\") }\n}\n")
+        File(dir, "customers/byterails.kts").apply { parentFile.mkdirs() }.writeText("byterails {\n    pkg(\"domain\") { exclusive(\"java.util.concurrent\") }\n}\n")
         val clash = assertFailsWith<ConfigException> { Byterails.load(File(dir, "byterails.kts"), null, "com.acme", null, null, modules, "customers", dir) }
-        assertTrue(clash.message!!.contains("$root/customers/byterails.kts:2: exclusive(\"java.util\") in pkg(\"com.acme.customers.domain\") clashes with exclusive(\"java.util\") in pkg(\"com.acme.orders.domain\") at $root/orders/byterails.kts:4; only one package can own it"), clash.message)
-        assertTrue(clash.message!!.contains("      pkg(\"domain\") { exclusive(\"java.util\") }"), clash.message)
+        assertTrue(clash.message!!.contains("$root/customers/byterails.kts:2: exclusive(\"java.util.concurrent\") in pkg(\"com.acme.customers.domain\") clashes with exclusive(\"java.util\") in pkg(\"com.acme.orders.domain\") at $root/orders/byterails.kts:4; packages can share the same prefix, not overlapping ones"), clash.message)
+        assertTrue(clash.message!!.contains("      pkg(\"domain\") { exclusive(\"java.util.concurrent\") }"), clash.message)
 
         val absentRoot = Byterails.load(File(dir, "missing.kts"), null, "com.acme", null, null, listOf(ModuleConfiguration("orders", ordersFile)), "orders", dir)
         assertEquals(listOf("com.acme.orders", "com.acme.orders.api", "com.acme.orders.domain"), absentRoot.ruleSet.packages.map { it.name }, "with modules the root file may be absent")

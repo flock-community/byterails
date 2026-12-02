@@ -84,6 +84,9 @@ data class NamingRules(val patterns: List<NamePattern>, val location: SourceLoca
  * A [flat] declaration covers the package itself and nothing beneath it: a class in a sub-package
  * is undeclared unless another declaration covers it, and the flat declaration neither encloses
  * sub-package declarations nor passes its rules or naming down to them.
+ *
+ * A package may be declared more than once, by a default rule set and by the rules file for example.
+ * [merged] turns such declarations into one, which keeps the ones it was made of in [mergedFrom].
  */
 data class PackageDeclaration(
     val prefix: Prefix,
@@ -98,8 +101,16 @@ data class PackageDeclaration(
     val role: DeclarationRole = DeclarationRole.PACKAGE,
     /** For a module root: the name of the module, set by `withModules`. */
     val module: String? = null,
+    /** The declarations of this package that [merged] made into this one, in the order written; empty for a package declared once. */
+    val mergedFrom: List<PackageDeclaration> = emptyList(),
 ) {
     val name: String get() = prefix.name
+
+    /** True when the rules file declares the package, alone or next to a rule set. */
+    val written: Boolean get() = if (mergedFrom.isEmpty()) group == null else mergedFrom.any { it.group == null }
+
+    /** Where else the package is declared, for one declared more than once: every place but [location]. */
+    val alsoAt: List<SourceLocation> get() = mergedFrom.mapNotNull { it.location }.distinct().filter { it != location }
 
     /** The declaration as a message names it: `pkg("com.acme.domain")`, `basePackage { }`, `slice { }` or the module's rules file. */
     val text: String get() = when (role) {
@@ -121,15 +132,15 @@ data class PackageDeclaration(
 }
 
 /** The construct a [PackageDeclaration] was written with. */
-enum class DeclarationRole {
+enum class DeclarationRole(internal val precedence: Int) {
     /** `pkg("a.b") { }`, in a rules file or a rule set. */
-    PACKAGE,
+    PACKAGE(0),
     /** `basePackage { }`: the base package itself. */
-    BASE_PACKAGE,
+    BASE_PACKAGE(1),
     /** The root of a slice, declared by the `slice { }` block. */
-    SLICE_ROOT,
+    SLICE_ROOT(2),
     /** The root of a module, declared implicitly by naming the module in the build. */
-    MODULE_ROOT,
+    MODULE_ROOT(3),
 }
 
 /** A package a module makes available to every other module, `exported("api")` in its rules file. */
@@ -188,3 +199,29 @@ fun RuleSet.including(other: RuleSet, sliced: Boolean): RuleSet {
         copy(rootRules = kept + roots, packages = packages + other.packages + slicePackages, problems = problems + other.problems)
     }
 }
+
+/**
+ * The declarations with every package that is declared more than once made into one declaration, in
+ * the order the packages were first declared.
+ *
+ * The one declaration has the rules of all of them, each rule with the group and location it came
+ * with, so a rule of a rule set stays a rule of that set. It is isolated or flat when one of them is,
+ * so a second declaration adds rules and cannot lift what the first one fixed. It carries the group of
+ * the rule set that declared the package, when one did, and that declaration's location; otherwise the
+ * location of the first. The naming block is the first one; a second is a problem the validator reports.
+ */
+fun List<PackageDeclaration>.merged(): List<PackageDeclaration> =
+    groupBy { it.prefix }.values.map { same ->
+        if (same.size == 1) return@map same[0]
+        val parts = same.flatMap { it.mergedFrom.ifEmpty { listOf(it) } }
+        val primary = parts.firstOrNull { it.group != null } ?: parts[0]
+        primary.copy(
+            rules = parts.flatMap { it.rules },
+            naming = parts.firstNotNullOfOrNull { it.naming },
+            isolated = parts.any { it.isolated },
+            flat = parts.any { it.flat },
+            role = parts.map { it.role }.maxBy { it.precedence },
+            module = parts.firstNotNullOfOrNull { it.module },
+            mergedFrom = parts,
+        )
+    }

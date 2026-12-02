@@ -44,7 +44,44 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             .toMap()
         val missing = missingBaseRules(violations)
         val reported = if (missing == null) violations else violations.map { if (isStandardLibraryUse(it)) it.copy(unlisted = true) else it }
-        return CheckResult(reported.sortedWith(ORDER), classCount, packages.size, warnings + listOfNotNull(missing), ruleSet.module, packageRules)
+        return CheckResult(
+            reported.sortedWith(ORDER), classCount, packages.size, warnings + listOfNotNull(missing) + misspelled(packages), ruleSet.module, packageRules,
+        )
+    }
+
+    /**
+     * A warning for every package the rules file declares that holds no class and whose name is one
+     * edit away from another declared package. Declaring a package a second time adds rules to it, so
+     * a misspelled name is no error: it declares a new, empty package and the rules never reach the one
+     * that was meant. A line of the slice template is reported once, for the first slice.
+     */
+    private fun misspelled(packages: Set<String>): List<ConfigProblem> {
+        val seen = HashSet<Any>()
+        return resolved.declarations
+            .filter { it.role == DeclarationRole.PACKAGE && it.group == null && it.mergedFrom.isEmpty() }
+            .filter { declaration -> packages.none { resolved.declarationFor(it) === declaration } }
+            .mapNotNull { empty ->
+                val meant = resolved.declarations.firstOrNull { it !== empty && oneEditApart(it.name, empty.name) } ?: return@mapNotNull null
+                if (!seen.add(empty.location ?: empty.name)) return@mapNotNull null
+                val other = declarationRef(meant)
+                ConfigProblem(
+                    Severity.WARNING,
+                    "${written(empty, declarationRef(empty))} declares ${empty.name}, which has no classes and is one edit away from ${other.description}; " +
+                        "if that package was meant, correct the name, because the rules of this block do not reach it",
+                    empty.location,
+                )
+            }
+    }
+
+    /** True when one letter changed, added or removed, or two neighbouring letters swapped, turns [a] into [b]. */
+    private fun oneEditApart(a: String, b: String): Boolean {
+        if (a == b || kotlin.math.abs(a.length - b.length) > 1) return false
+        val (short, long) = if (a.length <= b.length) a to b else b to a
+        val common = short.commonPrefixWith(long).length
+        if (short.length != long.length) return short.substring(common) == long.substring(common + 1)
+        val swapped = common + 1 < short.length && short[common] == long[common + 1] && short[common + 1] == long[common] &&
+            short.substring(common + 2) == long.substring(common + 2)
+        return swapped || short.substring(common + 1) == long.substring(common + 1)
     }
 
     /** True for a reference to the Java or Kotlin standard library that no rule allows. */
@@ -135,9 +172,13 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         return when (decision) {
             is Decision.Exclusive -> {
                 val group = decision.group
-                val texts = Messages.exclusive(cls.name, target, group.ownerDescription, group.owners[0].name, declared, writtenAllow(target), written(declared))
+                val texts = Messages.exclusive(
+                    cls.name, target, group.ownerDescription, group.owners[0].name, declared,
+                    "exclusive(\"${writtenPrefix(group.prefix)}\")", written(declaration, declared), container(declaration),
+                )
+                val claims = group.claims.map { ruleRef(it.rule, it.owners[0]) }
                 Violation(
-                    ViolationKind.EXCLUSIVE, cls.name, target, ruleRef(group.rule, group.owners[0]), occurrences, emptyList(), declared, null,
+                    ViolationKind.EXCLUSIVE, cls.name, target, claims[0].copy(sharedWith = claims.drop(1)), occurrences, emptyList(), declared, null,
                     cls.sourceFile, texts.message, texts.headline, texts.fix, owner = owner, clause = texts.clause,
                 )
             }
@@ -150,7 +191,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
                 )
             }
             is Decision.NotAllowed -> {
-                val texts = Messages.notAllowed(cls.name, target, declared, writtenAllow(target), written(declared))
+                val texts = Messages.notAllowed(cls.name, target, declared, writtenAllow(target), written(declaration, declared), container(declaration))
                 Violation(
                     ViolationKind.NOT_ALLOWED, cls.name, target, null, occurrences, decision.allows, declared, null,
                     cls.sourceFile, texts.message, texts.headline, texts.fix, decision.hint, decision.ruleSets, owner, texts.clause,
@@ -221,21 +262,47 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         return if (ruleSet.packages.any { it.touches(prefix) }) short else used
     }
 
+    /** A rule prefix as the rules file writes it, by the rule of [writtenAllow]. */
+    private fun writtenPrefix(prefix: Prefix): String {
+        val short = relativeToBase(prefix.name) ?: return prefix.name
+        return if (ruleSet.packages.any { it.touches(prefix) }) short else prefix.name
+    }
+
+    /** The root of the slice [declaration] lies in, when a rule set declared it as a package of the slice template. */
+    private fun sliceOfTemplatePackage(declaration: PackageDeclaration): PackageDeclaration? =
+        resolved.chain(declaration).lastOrNull { it.role == DeclarationRole.SLICE_ROOT }
+            ?.takeIf { it !== declaration && declaration.group != null && declaration.role == DeclarationRole.PACKAGE }
+
+    /** `slice { }` for a package of the slice template that a rule set declared: where the rules file declares it too. */
+    private fun container(declaration: PackageDeclaration): String? = sliceOfTemplatePackage(declaration)?.let { "slice { }" }
+
     /** The declaration of [packageName] as the rules file would write it: every declaration is relative to the base package. */
     private fun writtenDeclaration(packageName: String): String = when {
         packageName.isNotEmpty() && packageName == ruleSet.basePackage?.name -> "basePackage { }"
         else -> "pkg(\"${relativeToBase(packageName) ?: packageName.ifEmpty { "(default)" }}\")"
     }
 
-    /** A declaration the user wrote with `pkg`, as the rules file writes it; any other as a message names it. */
-    private fun written(declaration: DeclarationRef): String =
-        if (declaration.ruleSet == null && declaration.text == "pkg(\"${declaration.name}\")") writtenDeclaration(declaration.name) else declaration.text
+    /**
+     * A declaration as the rules file writes it: a `pkg` relative to the base package, or relative to the
+     * slice for a package of the slice template that a rule set declared; any other as a message names it.
+     */
+    private fun written(declaration: PackageDeclaration, ref: DeclarationRef): String {
+        val slice = sliceOfTemplatePackage(declaration)
+        return when {
+            slice != null -> "pkg(\"${declaration.name.removePrefix(slice.name + ".")}\")"
+            declaration.role == DeclarationRole.PACKAGE -> writtenDeclaration(declaration.name)
+            else -> ref.text
+        }
+    }
 
     private fun ruleRef(rule: Rule, origin: PackageDeclaration?) =
         RuleRef(rule.text, origin?.name, rule.location, origin?.text, PredefinedRuleSet.of(rule)?.id)
 
     private fun declarationRef(declaration: PackageDeclaration) =
-        DeclarationRef(declaration.name, declaration.text, declaration.location, declaration.flat, declaration.isolated, ruleSetOf(declaration))
+        DeclarationRef(
+            declaration.name, declaration.text, declaration.location, declaration.flat, declaration.isolated, ruleSetOf(declaration),
+            declaration.written, declaration.alsoAt,
+        )
 
     /** The id of the rule set a declaration came from, read off its group. */
     private fun ruleSetOf(declaration: PackageDeclaration): String? =

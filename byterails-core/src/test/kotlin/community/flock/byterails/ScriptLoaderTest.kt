@@ -101,7 +101,7 @@ class ScriptLoaderTest {
             byterails {
                 pkg("com.acme.")
                 pkg("com.acme.a") { naming { endsWith("") } }
-                pkg("com.acme.a")
+                pkg("com.acme.b") { deny("org.jooq"); allow("org.jooq") }
             }
             """,
         )
@@ -112,7 +112,7 @@ class ScriptLoaderTest {
             listOf(
                 "$path:2: pkg(\"com.acme.\") must not start or end with a dot",
                 "$path:3: endsWith(\"\") is empty; give it some text",
-                "$path:4: pkg(\"com.acme.a\") is declared twice; the first is at $path:3",
+                "$path:4: allow(\"org.jooq\") in pkg(\"com.acme.b\") can never apply: it is shadowed by deny(\"org.jooq\") in pkg(\"com.acme.b\") at $path:4, and deny always wins",
             ),
             error.problems.map { it.toString() },
         )
@@ -175,7 +175,7 @@ class ScriptLoaderTest {
             """
             byterails {
                 pkg("com.acme.a") { exclusive("org.jooq") }
-                pkg("com.acme.b") { exclusive("org.jooq") }
+                pkg("com.acme.b") { exclusive("org.jooq.impl") }
             }
             """,
         )
@@ -184,8 +184,8 @@ class ScriptLoaderTest {
         assertEquals(
             listOf(
                 "byterails: 1 problem in $path",
-                "  $path:3: exclusive(\"org.jooq\") in pkg(\"com.acme.b\") clashes with exclusive(\"org.jooq\") in pkg(\"com.acme.a\") at $path:2; only one package can own it",
-                "      pkg(\"com.acme.b\") { exclusive(\"org.jooq\") }",
+                "  $path:3: exclusive(\"org.jooq.impl\") in pkg(\"com.acme.b\") clashes with exclusive(\"org.jooq\") in pkg(\"com.acme.a\") at $path:2; packages can share the same prefix, not overlapping ones",
+                "      pkg(\"com.acme.b\") { exclusive(\"org.jooq.impl\") }",
             ),
             error.message!!.lines(),
         )

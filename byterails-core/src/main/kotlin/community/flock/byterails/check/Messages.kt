@@ -17,8 +17,24 @@ internal object Messages {
     fun targetPackage(target: ClassName): String = target.packageName.ifEmpty { target.name }
 
     /**
+     * Where a rule for a package goes. A package the rules file declares takes the rule in its block. A
+     * package only a rule set declares is declared in the rules file as well, with the rule, and the two
+     * declarations are one.
+     *
+     * @param rule the rule to add, as the rules file writes it: `allow("org.slf4j")`.
+     * @param here the declaration, as the rules file writes it: relative to the slice inside `slice { }`.
+     * @param container `slice { }` for a package of the slice template, or null for one at the top of the file.
+     */
+    fun add(rule: String, declaration: DeclarationRef?, here: String, container: String?): String = when {
+        declaration != null && !declaration.written -> "add $here { $rule } to ${container ?: "the rules file"}"
+        declaration?.ruleSet != null && container != null -> "add $rule to $here in $container"
+        else -> "add $rule to $here"
+    }
+
+    /**
      * @param allow the used package as the rules file writes it: relative to the base package when it lies under it.
      * @param here the declaration to add the allow to, as the rules file writes it.
+     * @param container `slice { }` when the declaration is a package of the slice template that a rule set declared.
      */
     fun notAllowed(
         cls: ClassName,
@@ -26,15 +42,10 @@ internal object Messages {
         declaration: DeclarationRef,
         allow: String = targetPackage(target),
         here: String = declaration.text,
+        container: String? = null,
     ): Texts {
         val used = targetPackage(target)
-        val fix = when {
-            declaration.ruleSet != null && declaration.isolated ->
-                "move the code; ${declaration.text} comes from the ${declaration.ruleSet} rule set and is isolated, so the rules file cannot widen it"
-            declaration.ruleSet != null ->
-                "add allow(\"$allow\") where ${declaration.text} inherits from: the root block or slice { }"
-            else -> "add allow(\"$allow\") to $here"
-        }
+        val fix = add("allow(\"$allow\")", declaration, here, container)
         return Texts(
             "${packageOf(cls)} uses $used, which no rule allows",
             "$cls uses $target, which no rule allows",
@@ -53,21 +64,27 @@ internal object Messages {
         )
     }
 
-    /** [allow] and [here] are the used package and the declaration as the rules file writes them, see [notAllowed]. */
+    /**
+     * [here] and [container] are as in [notAllowed].
+     *
+     * @param claim the exclusive as the owners wrote it, `exclusive("org.jooq")`: a package that claims the
+     *   same prefix owns it together with them.
+     */
     fun exclusive(
         cls: ClassName,
         target: ClassName,
         owners: String,
         firstOwner: String,
         declaration: DeclarationRef?,
-        allow: String = targetPackage(target),
+        claim: String,
         here: String = declaration?.text ?: "pkg(\"${packageOf(cls)}\")",
+        container: String? = null,
     ): Texts {
         val used = targetPackage(target)
         return Texts(
             "${packageOf(cls)} uses $used, which only $owners may use",
             "$cls uses $target, which only $owners may use",
-            "move the code to $firstOwner, or turn the exclusive into a plain allow and add allow(\"$allow\") to $here",
+            "move the code to $firstOwner, or ${add(claim, declaration, here, container)} to own it too",
             "uses $used, which only $owners may use",
         )
     }

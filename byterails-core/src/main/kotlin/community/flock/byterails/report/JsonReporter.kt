@@ -52,6 +52,16 @@ object JsonReporter {
             rule.block?.let { parts += "\"block\": ${quote(it)}" }
             rule.location?.let { parts += "\"location\": ${quote(it.toString())}" }
             rule.ruleSet?.let { parts += "\"ruleSet\": ${quote(it)}" }
+            if (rule.sharedWith.isNotEmpty()) {
+                val others = rule.sharedWith.map { other ->
+                    val shared = mutableListOf<String>()
+                    other.declaringPackage?.let { shared += "\"package\": ${quote(it)}" }
+                    other.location?.let { shared += "\"location\": ${quote(it.toString())}" }
+                    other.ruleSet?.let { shared += "\"ruleSet\": ${quote(it)}" }
+                    "{${shared.joinToString(", ")}}"
+                }
+                parts += "\"sharedWith\": [${others.joinToString(", ")}]"
+            }
             fields += "\"rule\": {${parts.joinToString(", ")}}"
         }
         if (v.allows.isNotEmpty()) fields += "\"allows\": [${v.allows.joinToString(", ") { quote(it) }}]"
@@ -62,6 +72,7 @@ object JsonReporter {
             parts += "\"flat\": ${declaration.flat}"
             parts += "\"isolated\": ${declaration.isolated}"
             declaration.ruleSet?.let { parts += "\"ruleSet\": ${quote(it)}" }
+            if (declaration.alsoAt.isNotEmpty()) parts += "\"alsoAt\": [${declaration.alsoAt.joinToString(", ") { quote(it.toString()) }}]"
             fields += "\"declaration\": {${parts.joinToString(", ")}}"
         }
         v.modules?.let { modules ->
