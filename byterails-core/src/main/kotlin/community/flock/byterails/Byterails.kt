@@ -10,6 +10,7 @@ import community.flock.byterails.model.ConfigProblem
 import community.flock.byterails.model.ModuleRules
 import community.flock.byterails.model.RuleSet
 import community.flock.byterails.model.Severity
+import community.flock.byterails.model.SlicePattern
 import community.flock.byterails.model.withBasePackage
 import community.flock.byterails.model.withModules
 import community.flock.byterails.rules.withBaseRules
@@ -34,6 +35,8 @@ object Byterails {
      * @param defaultRules ids of the default rule sets, the architecture templates, see `DefaultRuleSet`.
      * @param baseRules ids of the base rule sets, which reach every package, see `BaseRuleSet`. With a
      *   default or a base rule set the rules file may be absent.
+     * @param slicePattern where the packages of a slice lie: `com.acme.orders.domain` for `{slice}.{pkg}`,
+     *   the default, or `com.acme.domain.orders` for `{pkg}.{slice}`.
      */
     fun load(
         rulesFile: File?,
@@ -42,7 +45,8 @@ object Byterails {
         slices: List<String>? = null,
         defaultRules: List<String>? = null,
         baseRules: List<String>? = null,
-    ): Loaded = load(rulesFile, scriptCacheDir, basePackage, slices, defaultRules, emptyList(), null, null, baseRules)
+        slicePattern: SlicePattern = SlicePattern.SLICE_PKG,
+    ): Loaded = load(rulesFile, scriptCacheDir, basePackage, slices, defaultRules, emptyList(), null, null, baseRules, slicePattern)
 
     /**
      * Loads and validates the rules of a build with modules: the root `byterails.kts` plus the rules
@@ -52,6 +56,8 @@ object Byterails {
      * @param module the module whose classes are checked, or null for a project outside the modules.
      * @param rootDir the root directory of the build. Rules files are named by their full path in
      *   locations and messages, so a violation says which `byterails.kts` it means.
+     * @param slicePattern the pattern of the slices of the root rules file; a module's slices have the
+     *   pattern its [ModuleConfiguration] names.
      */
     fun load(
         rulesFile: File?,
@@ -63,6 +69,7 @@ object Byterails {
         module: String?,
         rootDir: File?,
         baseRules: List<String>? = null,
+        slicePattern: SlicePattern = SlicePattern.SLICE_PKG,
     ): Loaded {
         fun displayName(file: File) = displayName(file, rootDir)
         val defaults = defaultRules.orEmpty().filter { it.isNotBlank() }
@@ -78,9 +85,15 @@ object Byterails {
             val file = configuration.rulesFile?.takeIf { it.isFile }
             val own = file?.let { ScriptLoader.load(it, scriptCacheDir, displayName(it)) } ?: RuleSet(emptyList(), emptyList())
             val moduleSlices = configuration.slices.filter { it.isNotBlank() }
-            ModuleRules(configuration.name, own.withBaseRules(configuration.baseRules).withDefaultRules(configuration.defaultRules, moduleSlices.isNotEmpty()), moduleSlices)
+            ModuleRules(
+                configuration.name,
+                own.withBaseRules(configuration.baseRules).withDefaultRules(configuration.defaultRules, moduleSlices.isNotEmpty()),
+                moduleSlices,
+                configuration.slicePattern,
+            )
         }
-        val ruleSet = fromFile.withBaseRules(bases).withDefaultRules(defaults, sliced).withSlices(slices).withModules(moduleRules, module).withBasePackage(basePackage)
+        val ruleSet = fromFile.withBaseRules(bases).withDefaultRules(defaults, sliced).withSlices(slices, slicePattern)
+            .withModules(moduleRules, module).withBasePackage(basePackage)
         // Every problem of every file in one run, each with the line it is on.
         val files = (listOfNotNull(rulesFile?.takeIf { it.isFile }) + modules.mapNotNull { it.rulesFile?.takeIf { file -> file.isFile } })
             .associateBy { displayName(it) }
@@ -121,8 +134,8 @@ object Byterails {
 
 /**
  * One module of the build, as the plugins configure it: its name, a package relative to the base
- * package; its own rules file, which may be absent; and the slices, default rules and base rules
- * configured on the module's project, which apply under the module.
+ * package; its own rules file, which may be absent; and the slices with their pattern, default rules
+ * and base rules configured on the module's project, which apply under the module.
  */
 data class ModuleConfiguration(
     val name: String,
@@ -130,6 +143,7 @@ data class ModuleConfiguration(
     val slices: List<String> = emptyList(),
     val defaultRules: List<String> = emptyList(),
     val baseRules: List<String> = emptyList(),
+    val slicePattern: SlicePattern = SlicePattern.SLICE_PKG,
 )
 
 /**
@@ -144,6 +158,13 @@ object ByterailsRunner {
 
     /** The option that holds the ids of the base rule sets of the root project, a list of String. */
     const val BASE_RULES = "baseRules"
+
+    /**
+     * The option that holds the pattern of the root project's slices, a String: `{slice}.{pkg}`, the
+     * default, or `{pkg}.{slice}`. The map of a module takes its own under the same key. A build tool can
+     * look this field up to tell whether the core knows the setting.
+     */
+    const val SLICE_PATTERN = "slicePattern"
 
     /**
      * The option that holds the source directories of the classes, a list of File. With them a violation
@@ -173,8 +194,8 @@ object ByterailsRunner {
      * @param rootDir the root directory of the build.
      * @param module the module whose classes [classDirs] hold, or null for a project outside the modules.
      * @param modules every module of the build, each a map with the keys `name` (a String), `rulesFile`
-     *   (a File, or absent), `slices`, `defaultRules` and `baseRules` (lists of String, or absent); JDK types only, so
-     *   a build tool can hand them across a class loader boundary.
+     *   (a File, or absent), `slices`, `defaultRules` and `baseRules` (lists of String, or absent) and `slicePattern`
+     *   (a String, or absent); JDK types only, so a build tool can hand them across a class loader boundary.
      */
     @JvmStatic
     fun run(
@@ -196,7 +217,8 @@ object ByterailsRunner {
      *
      * @param options [VERBOSE_SWITCH], how the running tool turns verbose output on (`--verbose`,
      *   `-Pbyterails.verbose=true`, `-Dbyterails.verbose=true`), [VERBOSE], whether [detail] is shown,
-     *   [BASE_RULES], the base rule sets of the root project, and [SOURCE_DIRS], where the sources of the classes lie.
+     *   [BASE_RULES], the base rule sets of the root project, [SLICE_PATTERN], the pattern of its slices, and
+     *   [SOURCE_DIRS], where the sources of the classes lie.
      * @param out the lines every run prints: the grouped violations and the summary.
      * @param detail the verbose lines: the run's settings, every reference on one line with the names as
      *   the class file spells them, and the rules in effect for every package with a violation. The build
@@ -226,13 +248,15 @@ object ByterailsRunner {
                 slices = (spec["slices"] as? List<String>).orEmpty(),
                 defaultRules = (spec["defaultRules"] as? List<String>).orEmpty(),
                 baseRules = (spec["baseRules"] as? List<String>).orEmpty(),
+                slicePattern = SlicePattern.parse(spec[SLICE_PATTERN] as? String),
             )
         }
         @Suppress("UNCHECKED_CAST")
         val baseRules = options[BASE_RULES] as? List<String>
+        val slicePattern = SlicePattern.parse(options[SLICE_PATTERN] as? String)
         val currentModule = module?.takeIf { it.isNotBlank() }
-        val loaded = Byterails.load(rulesFile, scriptCacheDir, basePackage, slices, defaultRules, configurations, currentModule, rootDir, baseRules)
-        describeRun(rulesFile, classDirs, basePackage, slices, baseRules, defaultRules, rootDir, currentModule, configurations).forEach(detail::accept)
+        val loaded = Byterails.load(rulesFile, scriptCacheDir, basePackage, slices, defaultRules, configurations, currentModule, rootDir, baseRules, slicePattern)
+        describeRun(rulesFile, classDirs, basePackage, slices, slicePattern, baseRules, defaultRules, rootDir, currentModule, configurations).forEach(detail::accept)
         @Suppress("UNCHECKED_CAST")
         val sources = SourceFiles((options[SOURCE_DIRS] as? List<File>).orEmpty())
         val classes = ClassDirScanner.scan(classDirs).map { it.copy(sourceFile = sources.resolve(it)) }
@@ -252,6 +276,7 @@ object ByterailsRunner {
         classDirs: List<File>,
         basePackage: String?,
         slices: List<String>?,
+        slicePattern: SlicePattern,
         baseRules: List<String>?,
         defaultRules: List<String>?,
         rootDir: File?,
@@ -268,7 +293,9 @@ object ByterailsRunner {
         )
         val build = listOfNotNull(
             basePackage?.takeIf { it.isNotBlank() }?.let { "base package $it" },
-            slices.orEmpty().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { "slices ${it.joinToString(", ")}" },
+            slices.orEmpty().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let {
+                "slices ${it.joinToString(", ")}" + if (slicePattern == SlicePattern.SLICE_PKG) "" else "; slice pattern ${slicePattern.text}"
+            },
             module?.let { "module $it" },
             modules.takeIf { it.isNotEmpty() }?.let { "modules ${it.joinToString(", ") { m -> m.name }}" },
         )

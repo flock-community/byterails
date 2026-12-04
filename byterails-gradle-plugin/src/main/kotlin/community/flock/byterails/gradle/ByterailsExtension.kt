@@ -30,6 +30,16 @@ abstract class ByterailsExtension {
     abstract val slices: ListProperty<String>
 
     /**
+     * Where the packages of the [slices] lie. `{slice}.{pkg}`, the default: a slice is a package under the
+     * base package and the packages of the `slice { }` block lie in it, `com.acme.orders.domain`.
+     * `{pkg}.{slice}`: the packages of the block lie under the base package and every slice lies in each of
+     * them, `com.acme.domain.orders`. The `slice { }` block reads the same in both. A subproject inherits
+     * the root project's value when the root project applies the plugin, so a module's slices are placed
+     * like the root's unless the module says otherwise.
+     */
+    abstract val slicePattern: Property<String>
+
+    /**
      * Base rule sets, by id: what a language gives every class. `java` allows the Java standard
      * library, `kotlin` the Kotlin one and the Java one it compiles to. Base rules apply to every
      * package, one marked `isolated()` included. On the root project they reach the whole build; on a

@@ -13,6 +13,7 @@ import community.flock.byterails.model.Rule
 import community.flock.byterails.model.RuleKind
 import community.flock.byterails.model.RuleSet
 import community.flock.byterails.model.Severity
+import community.flock.byterails.model.SlicePattern
 import community.flock.byterails.rules.DefaultRuleSet
 import community.flock.byterails.rules.PredefinedRuleSet
 
@@ -65,7 +66,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             .filter { it.role == DeclarationRole.PACKAGE && it.group == null && it.mergedFrom.isEmpty() }
             .filter { declaration -> packages.none { resolved.declarationFor(it) === declaration } }
             .mapNotNull { empty ->
-                val meant = resolved.declarations.firstOrNull { it !== empty && oneEditApart(it.name, empty.name) } ?: return@mapNotNull null
+                val meant = resolved.declarations.firstOrNull { it !== empty && it.hasPackage && oneEditApart(it.name, empty.name) } ?: return@mapNotNull null
                 if (!seen.add(empty.location ?: empty.name)) return@mapNotNull null
                 val other = declarationRef(meant)
                 ConfigProblem(
@@ -130,7 +131,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         val declaration = resolved.declarationFor(cls.name.packageName)
             ?: return listOf(undeclared(cls))
         val owner = ownerOf(cls)
-        val slice = resolved.chain(declaration).lastOrNull { it.role == DeclarationRole.SLICE_ROOT }?.name
+        val slice = sliceRootOf(declaration)?.name
         val violations = mutableListOf<Violation>()
         naming(cls, declaration, owner)?.let { violations += it }
         val rules = resolved.effectiveRules(declaration)
@@ -199,7 +200,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
                 )
             }
             is Decision.NotAllowed -> {
-                val texts = Messages.notAllowed(cls.name, target, declared, writtenAllow(target), written(declaration, declared), container(declaration))
+                val texts = Messages.notAllowed(cls.name, target, declared, writtenAllow(target, declaration), written(declaration, declared), container(declaration))
                 Violation(
                     ViolationKind.NOT_ALLOWED, cls.name, target, null, occurrences, decision.allows, declared, null,
                     cls.sourceFile, texts.message, texts.headline, texts.fix, decision.hint, decision.ruleSets, owner, texts.clause,
@@ -243,7 +244,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
 
     private fun undeclared(cls: AnalyzedClass): Violation {
         val nearest = resolved.declarations
-            .filter { cls.name.packageName.startsWith(it.name + ".") || it.prefix.coversPackage(cls.name.packageName) }
+            .filter { it.hasPackage && (cls.name.packageName.startsWith(it.name + ".") || it.prefix.coversPackage(cls.name.packageName)) }
             .maxByOrNull { it.prefix.depth }
             ?.let(::declarationRef)
         val texts = Messages.undeclared(cls.name, nearest, writtenDeclaration(cls.name.packageName))
@@ -270,6 +271,25 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         return if (ruleSet.packages.any { it.touches(prefix) }) short else used
     }
 
+    /**
+     * The package of [target] as an allow names it in the block the fix for [declaration] goes into. In
+     * `slice { }` a package of the same slice is named as the template names it, so the allow means that
+     * package in every slice. Any other package is named as at the top of the file, except with the slice
+     * pattern `{pkg}.{slice}`, where it is written out in full: a name relative to the base package, such
+     * as `domain.orders`, would be read relative to the slice there.
+     */
+    private fun writtenAllow(target: ClassName, declaration: PackageDeclaration): String {
+        val slice = sliceOfTemplatePackage(declaration) ?: return writtenAllow(target)
+        if (target.packageName.isEmpty()) return writtenAllow(target)
+        val used = resolved.declarationFor(target.packageName)
+        val template = used?.slice?.template
+        if (used != null && template != null && sliceRootOf(used) === slice) {
+            val inTemplate = Prefix.concat(template, Prefix.parse(target.packageName).drop(used.prefix.depth))
+            if (!inTemplate.isRoot) return inTemplate.name
+        }
+        return if (declaration.slice?.pattern == SlicePattern.PKG_SLICE) Messages.targetPackage(target) else writtenAllow(target)
+    }
+
     /** A rule prefix as the rules file writes it, by the rule of [writtenAllow]. */
     private fun writtenPrefix(prefix: Prefix): String {
         val short = relativeToBase(prefix.name) ?: return prefix.name
@@ -278,8 +298,11 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
 
     /** The root of the slice [declaration] lies in, when a rule set declared it as a package of the slice template. */
     private fun sliceOfTemplatePackage(declaration: PackageDeclaration): PackageDeclaration? =
+        sliceRootOf(declaration)?.takeIf { it !== declaration && declaration.group != null && declaration.role == DeclarationRole.PACKAGE }
+
+    /** The root of the slice [declaration] lies in, or null for a declaration outside the slices. */
+    private fun sliceRootOf(declaration: PackageDeclaration): PackageDeclaration? =
         resolved.chain(declaration).lastOrNull { it.role == DeclarationRole.SLICE_ROOT }
-            ?.takeIf { it !== declaration && declaration.group != null && declaration.role == DeclarationRole.PACKAGE }
 
     /** `slice { }` for a package of the slice template that a rule set declared: where the rules file declares it too. */
     private fun container(declaration: PackageDeclaration): String? = sliceOfTemplatePackage(declaration)?.let { "slice { }" }
@@ -291,13 +314,14 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
     }
 
     /**
-     * A declaration as the rules file writes it: a `pkg` relative to the base package, or relative to the
-     * slice for a package of the slice template that a rule set declared; any other as a message names it.
+     * A declaration as the rules file writes it: a `pkg` relative to the base package, or as the template
+     * names it for a package of the slice template that a rule set declared, which is the same for either
+     * slice pattern; any other as a message names it.
      */
     private fun written(declaration: PackageDeclaration, ref: DeclarationRef): String {
-        val slice = sliceOfTemplatePackage(declaration)
+        val template = sliceOfTemplatePackage(declaration)?.let { declaration.slice?.template }
         return when {
-            slice != null -> "pkg(\"${declaration.name.removePrefix(slice.name + ".")}\")"
+            template != null -> "pkg(\"${template.name}\")"
             declaration.role == DeclarationRole.PACKAGE -> writtenDeclaration(declaration.name)
             else -> ref.text
         }

@@ -223,6 +223,114 @@ class ByterailsPluginFunctionalTest {
     }
 
     @Test
+    fun `slicePattern puts the slices inside the layers, with the same slice block`() {
+        val dir = project(
+            """
+            byterails {
+                allow("java.lang")
+                slice {
+                    exported("api")
+                    pkg("api")
+                    pkg("domain") { allow("api") }
+                }
+            }
+            """,
+            "com/acme/api/sales/SalesApi.java" to """
+                package com.acme.api.sales;
+                public class SalesApi { public String id() { return "s"; } }
+            """,
+            "com/acme/domain/sales/Sale.java" to """
+                package com.acme.domain.sales;
+                public class Sale { com.acme.api.sales.SalesApi api; }
+            """,
+            "com/acme/domain/billing/Invoice.java" to """
+                package com.acme.domain.billing;
+                public class Invoice {
+                    com.acme.api.sales.SalesApi allowedThroughExport;
+                    com.acme.domain.sales.Sale notAllowed;
+                }
+            """,
+            extra = "basePackage.set(\"com.acme\")\n    slices.set(listOf(\"sales\", \"billing\"))\n    slicePattern.set(\"{pkg}.{slice}\")",
+        )
+        val result = runner(dir, "-Pbyterails.verbose=true").buildAndFail()
+        assertTrue(result.output.contains("byterails: build    base package com.acme; slices sales, billing; slice pattern {pkg}.{slice}"), result.output)
+        assertTrue(result.output.contains("byterails: slice com.acme.billing: 1 violation in 1 package"), result.output)
+        assertTrue(result.output.contains("  NOT ALLOWED  uses com.acme.domain.sales, which no rule allows"), result.output)
+        assertTrue(result.output.contains("Invoice.java:4  com.acme.domain.sales.Sale written out in full"), result.output)
+        assertTrue(!result.output.contains("allowedThroughExport"), "the exported api is allowed: " + result.output)
+        assertTrue(result.output.contains("may use  com.acme.api.billing, com.acme.api.sales, java.lang"), result.output)
+        assertTrue(result.output.contains("fix      add allow(\"domain.sales\") to pkg(\"domain.billing\")"), result.output)
+        assertTrue(result.output.contains("byterails: 1 violation in 1 group, 3 classes, 3 packages"), result.output)
+
+        val wrong = project(rules, domain, extra = "slicePattern.set(\"{layer}.{slice}\")")
+        val refused = runner(wrong).buildAndFail()
+        assertTrue(refused.output.contains("the slice pattern \"{layer}.{slice}\" is not known; it is \"{slice}.{pkg}\" or \"{pkg}.{slice}\"; did you mean \"{pkg}.{slice}\"?"), refused.output)
+    }
+
+    @Test
+    fun `a module lays out its slices like the root project unless it says otherwise`() {
+        val dir = Files.createTempDirectory("byterails-layers").toFile()
+        val files = toolClasspath.split(File.pathSeparator).joinToString(", ") { "\"${it.replace("\\", "\\\\")}\"" }
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(\"orders\")\n")
+        File(dir, "build.gradle.kts").writeText(
+            """
+            plugins {
+                id("community.flock.byterails")
+            }
+
+            byterails {
+                toolClasspath.setFrom(files($files))
+                basePackage.set("com.acme")
+                slicePattern.set("{pkg}.{slice}")
+            }
+            """.trimIndent(),
+        )
+        File(dir, "byterails.kts").writeText("byterails {\n    allow(\"java.lang\")\n}\n")
+        val orders = File(dir, "orders").apply { mkdirs() }
+        File(orders, "build.gradle.kts").writeText(
+            """
+            plugins {
+                java
+                id("community.flock.byterails")
+            }
+
+            byterails {
+                toolClasspath.setFrom(files($files))
+                module.set("orders")
+                slices.set(listOf("eu", "us"))
+            }
+            """.trimIndent(),
+        )
+        File(orders, "byterails.kts").writeText(
+            """
+            byterails {
+                slice {
+                    pkg("domain")
+                    pkg("application") { allow("domain") }
+                }
+            }
+            """.trimIndent(),
+        )
+        mapOf(
+            "com/acme/orders/domain/eu/Order.java" to "package com.acme.orders.domain.eu; public class Order {}",
+            "com/acme/orders/application/eu/Ship.java" to "package com.acme.orders.application.eu; public class Ship { com.acme.orders.domain.eu.Order order; }",
+            "com/acme/orders/application/us/Ship.java" to "package com.acme.orders.application.us; public class Ship { com.acme.orders.domain.eu.Order order; }",
+        ).forEach { (path, text) -> File(orders, "src/main/java/$path").apply { parentFile.mkdirs() }.writeText(text) }
+
+        val result = runner(dir, "--continue").buildAndFail()
+        val output = result.output
+        assertEquals(TaskOutcome.FAILED, result.task(":orders:byterailsCheck")?.outcome, output)
+        assertTrue(output.contains("byterails: slice com.acme.orders.us: 1 violation in 1 package"), output)
+        assertTrue(output.contains("  NOT ALLOWED  uses com.acme.orders.domain.eu, which no rule allows"), output)
+        assertTrue(output.contains("byterails: 1 violation in 1 group, 3 classes, 3 packages"), output)
+
+        // With {slice}.{pkg} there are no slices where the classes lie, so the module root, which covers the module, holds them all.
+        File(orders, "build.gradle.kts").appendText("\nbyterails { slicePattern.set(\"{slice}.{pkg}\") }\n")
+        val slicesOnTop = runner(dir).build()
+        assertEquals(TaskOutcome.SUCCESS, slicesOnTop.task(":orders:byterailsCheck")?.outcome, "the module's own setting wins: " + slicesOnTop.output)
+    }
+
+    @Test
     fun `default rules work without a rules file`() {
         val dir = project(
             null,

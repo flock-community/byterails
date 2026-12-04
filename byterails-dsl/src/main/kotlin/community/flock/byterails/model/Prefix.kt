@@ -31,6 +31,12 @@ class Prefix private constructor(val segments: List<String>) : Comparable<Prefix
         return true
     }
 
+    /** This prefix without its first [count] segments: `domain.model.money` minus one is `model.money`. */
+    fun drop(count: Int): Prefix = Prefix(segments.drop(count))
+
+    /** This prefix without its last [count] segments: `com.acme.domain.orders` minus one is `com.acme.domain`. */
+    fun dropLast(count: Int): Prefix = Prefix(segments.dropLast(count))
+
     override fun compareTo(other: Prefix): Int = name.compareTo(other.name)
 
     override fun equals(other: Any?): Boolean = other is Prefix && other.segments == segments

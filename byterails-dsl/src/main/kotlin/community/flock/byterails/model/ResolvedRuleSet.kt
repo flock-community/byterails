@@ -78,9 +78,13 @@ class ResolvedRuleSet(val ruleSet: RuleSet) {
     fun declarationFor(packageName: String): PackageDeclaration? =
         declarations.filter { it.coversPackage(packageName) }.maxByOrNull { it.prefix.depth }
 
-    /** The declaration itself and every declaration enclosing it, outermost first. */
+    /**
+     * The declaration itself and every declaration enclosing it, outermost first: those whose subtree it
+     * lies in, and in a slice placed as `{pkg}.{slice}` the slice root and the packages of the template that enclose
+     * its own; see [PackageDeclaration.encloses].
+     */
     fun chain(declaration: PackageDeclaration): List<PackageDeclaration> =
-        declarations.filter { it.covers(declaration.prefix) }
+        declarations.filter { it.encloses(declaration) }
 
     /** The nearest declaration, self included, that carries a naming block. */
     fun namingFor(declaration: PackageDeclaration): Pair<PackageDeclaration, NamingRules>? =
@@ -115,7 +119,10 @@ class ResolvedRuleSet(val ruleSet: RuleSet) {
     fun isInside(declaration: PackageDeclaration?, group: ExclusiveGroup): Boolean =
         group.owners.any { isInside(declaration, it) }
 
-    /** True when [declaration] lies inside the subtree owned by [owner], the owner itself included. */
+    /**
+     * True when [declaration] lies inside the subtree owned by [owner], the owner itself included; in a
+     * slice placed as `{pkg}.{slice}`, when it inherits from [owner].
+     */
     fun isInside(declaration: PackageDeclaration?, owner: PackageDeclaration): Boolean =
-        declaration != null && owner.covers(declaration.prefix)
+        declaration != null && owner.encloses(declaration)
 }
