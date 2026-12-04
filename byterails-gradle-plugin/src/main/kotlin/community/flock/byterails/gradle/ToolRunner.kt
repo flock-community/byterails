@@ -18,6 +18,11 @@ internal object ToolRunner {
 
     private const val CONFIG_EXCEPTION = "community.flock.byterails.model.ConfigException"
 
+    /** The field of the runner that names the slice layout option; a core without it lays every slice out slice-first. */
+    private const val SLICE_LAYOUT_FIELD = "SLICE_LAYOUT"
+
+    private const val DEFAULT_SLICE_LAYOUT = "sliceFirst"
+
     private const val ISSUES = "https://github.com/flock-community/byterails/issues"
 
     private val loaders = ConcurrentHashMap<String, URLClassLoader>()
@@ -25,6 +30,7 @@ internal object ToolRunner {
     /**
      * @param out the lines every run prints, and any note about the tool itself.
      * @param detail the verbose lines, when the core on the classpath produces them.
+     * @param sliceLayout where the root project's slices lie, `sliceFirst` or `layerFirst`, or null for the default.
      * @param sourceDirs the source directories of the classes, so a violation names its source file by full path and stands at its import.
      * @param verbose whether [detail] reaches the developer, so an older core can say that it does not produce them.
      */
@@ -36,6 +42,7 @@ internal object ToolRunner {
         cacheDir: File,
         basePackage: String?,
         slices: List<String>,
+        sliceLayout: String?,
         defaultRules: List<String>,
         baseRules: List<String>,
         rootDir: File,
@@ -71,6 +78,12 @@ internal object ToolRunner {
         options["verboseSwitch"] = VERBOSE_SWITCH
         options["verbose"] = verbose
         options["baseRules"] = java.util.ArrayList(baseRules)
+        options["sliceLayout"] = sliceLayout
+        // A core that does not know the setting would quietly check the slices slice-first.
+        val layouts = (listOf(sliceLayout) + modules.map { it.sliceLayout }).mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+        if (layouts.any { it != DEFAULT_SLICE_LAYOUT } && runner.fields.none { it.name == SLICE_LAYOUT_FIELD }) {
+            throw GradleException("byterails: the byterails core on the tool classpath is older than the plugin and does not know sliceLayout")
+        }
         options["sourceDirs"] = java.util.ArrayList(sourceDirs)
         val previous = Thread.currentThread().contextClassLoader
         Thread.currentThread().contextClassLoader = loader

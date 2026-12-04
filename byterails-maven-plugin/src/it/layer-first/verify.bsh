@@ -1,0 +1,22 @@
+import java.io.*;
+import java.nio.file.*;
+
+String log = new String(Files.readAllBytes(new File(basedir, "build.log").toPath()), "UTF-8");
+String root = basedir.getCanonicalPath() + File.separator;
+String[] expected = {
+    "byterails: slice com.acme.billing: 1 violation in 1 package",
+    "  NOT ALLOWED  uses com.acme.domain.sales, which no rule allows",
+    "may use  com.acme.api.billing, com.acme.api.sales, java.lang",
+    "fix      add allow(\"domain.sales\") to pkg(\"domain.billing\")",
+    "[ERROR]     " + root + "src/main/java/com/acme/domain/billing/Invoice.java:4  import com.acme.domain.sales.Sale",
+    "byterails: 1 violation in 1 group, 3 classes, 3 packages"
+};
+for (String line : expected) {
+    if (log.indexOf(line) < 0) {
+        throw new RuntimeException("build.log is missing: " + line);
+    }
+}
+if (log.indexOf("import com.acme.api.sales.SalesApi") >= 0) {
+    throw new RuntimeException("the exported api of the other slice is allowed, but build.log reports it");
+}
+return true;

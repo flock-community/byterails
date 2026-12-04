@@ -87,6 +87,11 @@ data class NamingRules(val patterns: List<NamePattern>, val location: SourceLoca
  *
  * A package may be declared more than once, by a default rule set and by the rules file for example.
  * [merged] turns such declarations into one, which keeps the ones it was made of in [mergedFrom].
+ *
+ * A declaration a slice template expanded into knows its place in the slice, [slice]. Inheritance
+ * follows the package tree, except in a layer-first slice, whose packages lie under their layers and
+ * not under one another: there a package of the slice inherits from the slice root and from the
+ * packages of the template that enclose its own, see [encloses].
  */
 data class PackageDeclaration(
     val prefix: Prefix,
@@ -103,8 +108,17 @@ data class PackageDeclaration(
     val module: String? = null,
     /** The declarations of this package that [merged] made into this one, in the order written; empty for a package declared once. */
     val mergedFrom: List<PackageDeclaration> = emptyList(),
+    /** For a declaration a slice template expanded into: the slice and the package of the template it stands for. */
+    val slice: SliceMember? = null,
 ) {
     val name: String get() = prefix.name
+
+    /**
+     * False for the root of a layer-first slice. Such a slice lies in one package under each of its
+     * layers and has no package of its own, so its root covers no class: it holds the rules every
+     * package of the slice inherits. [prefix] is then the slice as the build names it, under the base package.
+     */
+    val hasPackage: Boolean get() = !(role == DeclarationRole.SLICE_ROOT && slice?.layout == SliceLayout.LAYER_FIRST)
 
     /** True when the rules file declares the package, alone or next to a rule set. */
     val written: Boolean get() = if (mergedFrom.isEmpty()) group == null else mergedFrom.any { it.group == null }
@@ -121,15 +135,42 @@ data class PackageDeclaration(
     }
 
     /** True when [other] lies in the subtree this declaration covers; for a flat declaration, only the package itself. */
-    fun covers(other: Prefix): Boolean = if (flat) other == prefix else prefix.covers(other)
+    fun covers(other: Prefix): Boolean = hasPackage && if (flat) other == prefix else prefix.covers(other)
 
-    fun covers(className: ClassName): Boolean = if (flat) className.packageName == prefix.name else prefix.covers(className)
+    fun covers(className: ClassName): Boolean = hasPackage && if (flat) className.packageName == prefix.name else prefix.covers(className)
 
-    fun coversPackage(packageName: String): Boolean = if (flat) packageName == prefix.name else prefix.coversPackage(packageName)
+    fun coversPackage(packageName: String): Boolean = hasPackage && if (flat) packageName == prefix.name else prefix.coversPackage(packageName)
 
     /** True when a rule prefixed to [candidate] would point into this declaration's tree, either way round. */
-    fun touches(candidate: Prefix): Boolean = candidate.covers(prefix) || covers(candidate)
+    fun touches(candidate: Prefix): Boolean = hasPackage && (candidate.covers(prefix) || covers(candidate))
+
+    /**
+     * True when [other] inherits the rules of this declaration, itself included. That is when [other] lies
+     * in the subtree this declaration covers, and, in a layer-first slice, when this is the slice's root or
+     * a package of the template that encloses [other]'s package of the template, as it would in a slice-first
+     * layout: `adapters.inbound` encloses `adapters.inbound.controllers` of the same slice.
+     */
+    fun encloses(other: PackageDeclaration): Boolean {
+        if (covers(other.prefix)) return true
+        val mine = slice?.takeIf { it.layout == SliceLayout.LAYER_FIRST } ?: return false
+        val theirs = other.slice?.takeIf { it.layout == SliceLayout.LAYER_FIRST } ?: return false
+        if (mine.slice != theirs.slice || layers != other.layers) return false
+        return if (flat) mine.template == theirs.template else mine.template.covers(theirs.template)
+    }
+
+    /**
+     * For a declaration of a layer-first slice: the package its layers lie in, the base package or the
+     * root of a module, which tells the same slice name in two modules apart.
+     */
+    private val layers: Prefix? get() = slice?.let { prefix.dropLast(it.template.depth + it.slice.depth) }
 }
+
+/**
+ * Where a declaration that a slice template expanded into stands: in [slice], as the build names it,
+ * relative to the base package or module, for the package [template] of the template, the root prefix
+ * for the slice root. [layout] says where the slice lies: `orders.domain` or `domain.orders`.
+ */
+data class SliceMember(val slice: Prefix, val template: Prefix, val layout: SliceLayout)
 
 /** The construct a [PackageDeclaration] was written with. */
 enum class DeclarationRole(internal val precedence: Int) {
@@ -209,9 +250,10 @@ fun RuleSet.including(other: RuleSet, sliced: Boolean): RuleSet {
  * so a second declaration adds rules and cannot lift what the first one fixed. It carries the group of
  * the rule set that declared the package, when one did, and that declaration's location; otherwise the
  * location of the first. The naming block is the first one; a second is a problem the validator reports.
+ * The root of a layer-first slice has no package, so it is never one with a package of the same name.
  */
 fun List<PackageDeclaration>.merged(): List<PackageDeclaration> =
-    groupBy { it.prefix }.values.map { same ->
+    groupBy { it.prefix to it.hasPackage }.values.map { same ->
         if (same.size == 1) return@map same[0]
         val parts = same.flatMap { it.mergedFrom.ifEmpty { listOf(it) } }
         val primary = parts.firstOrNull { it.group != null } ?: parts[0]
@@ -223,5 +265,6 @@ fun List<PackageDeclaration>.merged(): List<PackageDeclaration> =
             role = parts.map { it.role }.maxBy { it.precedence },
             module = parts.firstNotNullOfOrNull { it.module },
             mergedFrom = parts,
+            slice = parts.firstNotNullOfOrNull { it.slice },
         )
     }

@@ -90,7 +90,9 @@ class ByterailsBuilder internal constructor(private val group: String? = null) {
 
     /**
      * Describes the structure every slice of the application has. Which slices exist is configured in
-     * the build, as package names relative to the base package.
+     * the build, as package names relative to the base package, and so is where they lie: each slice a
+     * package with its layers in it, `orders.domain`, or, with the layer-first slice layout, each layer a
+     * package with the slices in it, `domain.orders`. The block reads the same either way.
      */
     fun slice(block: SliceBuilder.() -> Unit) {
         val location = SourceLocation.capture()
@@ -154,7 +156,10 @@ class SliceBuilder internal constructor(
         naming = namingBlock("slice { }", naming, block, problems)
     }
 
-    /** A package of the template, relative to each slice: `pkg("domain")` is `<slice>.domain`. */
+    /**
+     * A package of the template, relative to each slice: `pkg("domain")` is `<slice>.domain`, or
+     * `domain.<slice>` with the layer-first slice layout.
+     */
     fun pkg(name: String, block: PackageBuilder.() -> Unit = {}) {
         val location = SourceLocation.capture()
         val prefix = parsePrefix(name, location, "pkg", problems)

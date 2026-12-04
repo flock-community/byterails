@@ -202,6 +202,48 @@ so does a build that names slices for a file without one, so the two sides canno
 exception is a build that also applies [default rules](#default-rules): they bring the slice template
 with them, so the file needs no block of its own.
 
+### Layer-first slices
+
+Some code bases put the technical layers first and the slices inside them: `com.acme.controllers.orders`
+and `com.acme.repository.orders` rather than `com.acme.orders.controllers` and
+`com.acme.orders.repository`. The same `slice { }` block describes them, and a build setting says where
+the slices lie:
+
+```kotlin
+// build.gradle.kts
+byterails {
+    basePackage.set("com.acme")
+    slices.set(listOf("orders", "customers", "shipping"))
+    sliceLayout.set("layerFirst")
+}
+```
+
+Maven takes `<sliceLayout>layerFirst</sliceLayout>` or `-Dbyterails.sliceLayout=layerFirst`, and the command
+line `--slice-layout layerFirst`. The default is `sliceFirst`. With `layerFirst` the template of the
+previous section expands into `com.acme.api.orders`, `com.acme.domain.orders`, `com.acme.application.orders`
+and `com.acme.infra.orders` for each slice, with the slice after the whole name of the template package.
+What the rules mean does not change, so one rules file serves either layout:
+
+| | `sliceFirst` | `layerFirst` |
+| --- | --- | --- |
+| `pkg("domain")` in slice `orders` | `com.acme.orders.domain` | `com.acme.domain.orders` |
+| `pkg("adapters.inbound")` | `com.acme.orders.adapters.inbound` | `com.acme.adapters.inbound.orders` |
+| A sub-package the template does not name | `com.acme.orders.domain.model`, covered by `domain` | `com.acme.domain.orders.model`, covered by `domain` |
+| Template rules, `allow("domain")` | `com.acme.orders.domain` | `com.acme.domain.orders` |
+| A rule on a package with template packages beneath it, `deny("adapters")` | `com.acme.orders.adapters` | every package of the slice under it: `com.acme.adapters.inbound.orders`, `com.acme.adapters.outbound.orders`, and so on |
+| `exported("api")` | `com.acme.orders.api` | `com.acme.api.orders`; it must name a package of the template |
+| The slice root | the package `com.acme.orders`, which covers the whole slice | no package. Its rules, exclusives and naming reach every package of the slice, and a class in `com.acme.orders` is undeclared |
+| Inheritance between template packages | down the package tree | as if they lay in one tree: `com.acme.adapters.inbound.controllers.orders` inherits from `com.acme.adapters.inbound.orders`, and an exclusive of the one reaches the other |
+
+Every package of a slice lies in a package of the template, so in this layout the template needs at
+least one `pkg`, and a class of the slice in a layer the template does not name is undeclared. The layers
+themselves, `com.acme.domain`, are not declared by the template. Declaring one at the top of the file,
+`pkg("domain")`, declares the layer's own classes and passes its rules down to that layer of every slice;
+its subtree does not let the slices in it reach each other. A violation's heading names the slice by
+the base package and its name, `byterails: slice com.acme.orders`, as in the other layout, and the
+default rule sets apply unchanged: `hexagonalSpring` declares `com.acme.domain.model.orders`,
+`com.acme.adapters.inbound.controllers.orders` and the rest of its layout for every slice.
+
 ## Modules
 
 A build split into Gradle subprojects or Maven modules can make each of them a byterails module: a
@@ -253,7 +295,7 @@ byterails {
 | The module root | Declared implicitly and covers the whole subtree, like a slice root. The top-level `allow` and `deny` of the module file are its rules, inherited by the module's packages, with the root file's root block inherited underneath. |
 | Declarations | `pkg("domain")` in the module file is `com.acme.orders.domain`. A rule prefix follows when it points into the module's declared packages, so `allow("api")` means `com.acme.orders.api`, while `allow("common")` is left for the base package to place. The root file may declare packages inside a module; a package both files declare has the rules of both. |
 | `exported("api")` | Every other module may reference `com.acme.orders.api`. Nothing else crosses a module boundary unless the root file allows it, and a package the root file declares gets no export. |
-| `slice { }` | The slices of a module are configured on the module's project and lie under the module: `com.acme.orders.eu`, `com.acme.orders.us`. |
+| `slice { }` | The slices of a module are configured on the module's project and lie under the module: `com.acme.orders.eu`, `com.acme.orders.us`. With `sliceLayout` `layerFirst` the layers lie under the module and the slices in them, `com.acme.orders.domain.eu`; a Gradle module project takes the root project's layout unless it sets its own, and a Maven module the one its POM inherits. |
 | `baseRules` | On the root project the base rules reach every package of the build, the modules included. On a module project they apply under the module. |
 | `defaultRules` | On a module project the sets apply under the module: `hexagonal` declares `com.acme.orders.domain`, and a set that declares the base package, such as `hexagonalSpring`, describes the module root. |
 | `WRONG MODULE` | A class compiled in the orders project whose package is not under `com.acme.orders`, or a class under `com.acme.orders` compiled by any other project. Nothing else is reported for such a class, because it would be judged by the wrong rules. |
@@ -264,7 +306,7 @@ everywhere. Which modules exist is read from the build: in Gradle every project 
 and sets `module`, in Maven every module of the reactor whose POM configures `<module>` on this plugin,
 so a `-pl` selection still sees all of them. A module without a rules file has the root rules and its
 base and default rules only; `moduleRulesFile` points the module at a file elsewhere. A `byterails.kts` next to
-a build file that sets no module name fails the build, so a module cannot silently lose its rules. On a module project, `slices`, `baseRules` and `defaultRules` belong to the
+a build file that sets no module name fails the build, so a module cannot silently lose its rules. On a module project, `slices`, `sliceLayout`, `baseRules` and `defaultRules` belong to the
 module; the root project's own settings go with the root file, which may be absent once there are
 modules. `basePackage { }` is not allowed in a module file, since the module root is declared implicitly.
 A violation names a rules file by its full path, `/work/shop/orders/byterails.kts:7`, so it is clear which file is meant. Modules are a
@@ -406,7 +448,8 @@ byterails: [hexagonal] stands for the language baseline: kotlin, org.jetbrains.a
 ### The hexagonalSpring layout
 
 `hexagonalSpring` is the whitelist form of a layout in common use for Spring Boot services. It needs a base package and is meant for a sliced service; without slices the slice
-part goes under the base package. Under `com.acme` with slices `orders` and `customers` it declares:
+part goes under the base package. With [layer-first slices](#layer-first-slices) every `<slice>.x` below
+is `x.<slice>`, `com.acme.domain.model.orders`, with the same rules. Under `com.acme` with slices `orders` and `customers` it declares:
 
 | Package | May reference | Named |
 | --- | --- | --- |
@@ -645,6 +688,7 @@ the classes, a rules file or a setting changes.
 | `rulesFile` | The rules file. It may be absent when `baseRules` or `defaultRules` is set or the build has modules; otherwise a missing file fails the task. | `byterails.kts` in the root project |
 | `basePackage` | The package every name in the rules file is relative to. A subproject inherits the root project's value when the root project applies the plugin. | unset: every name is absolute |
 | `slices` | The [slices](#slices), relative to the base package. | none |
+| `sliceLayout` | Where the slices lie: `sliceFirst`, `com.acme.orders.domain`, or `layerFirst`, `com.acme.domain.orders`; see [Layer-first slices](#layer-first-slices). A subproject inherits the root project's value. | `sliceFirst` |
 | `baseRules` | Ids of the [base rule sets](#base-rules) to apply: `java` or `kotlin`. | none |
 | `defaultRules` | Ids of the [default rule sets](#default-rules) to apply. | none |
 | `module` | The [module](#modules) this project is. | unset |
@@ -802,6 +846,7 @@ A module with `pom` packaging or without compiled classes is passed over.
 | `<rulesFile>` | `byterails.rulesFile` | `byterails.kts` in the multi-module root directory |
 | `<basePackage>` | `byterails.basePackage` | unset: every name is absolute |
 | `<slices>` | `byterails.slices`, comma-separated | none |
+| `<sliceLayout>` | `byterails.sliceLayout` | `sliceFirst` |
 | `<baseRules>` | `byterails.baseRules`, comma-separated | none |
 | `<defaultRules>` | `byterails.defaultRules`, comma-separated | none |
 | `<module>` | `byterails.module` | unset |
@@ -837,6 +882,7 @@ java -cp <byterails-core, byterails-rules and their dependencies> community.floc
 | `--sources <dir>[:<dir>...]` | The source directories of the classes; with them a violation names its source file by full path and stands at the import, or the line that writes the type out in full. The option may be repeated. |
 | `--base-package <package>` | The package the rules file is relative to. |
 | `--slices <a,b>` | The slices the `slice { }` block applies to. |
+| `--slice-layout <layout>` | Where the slices lie: `sliceFirst`, the default, or `layerFirst`. |
 | `--base-rules <a,b>` | Ids of the base rule sets to apply. |
 | `--default-rules <a,b>` | Ids of the default rule sets to apply. |
 | `--report <file>` | Where to write the JSON report; without it none is written. |
@@ -856,7 +902,8 @@ assertTrue(result.isClean, result.violations.joinToString("\n") { it.message })
 `byterails { }` throws a `ConfigException` for what is wrong in the rules as written, and
 `Byterails.check` for what the validator finds. A rule set written relative to a base package or with
 a `slice { }` block is resolved first, in this order, with the extension functions of
-`community.flock.byterails.model`: `rules.withSlices(listOf("orders")).withBasePackage("com.acme")`.
+`community.flock.byterails.model`: `rules.withSlices(listOf("orders")).withBasePackage("com.acme")`, or `withSlices(listOf("orders"), SliceLayout.LAYER_FIRST)`
+for [layer-first slices](#layer-first-slices).
 `Byterails.load(File("byterails.kts"), basePackage = "com.acme")` reads a rules file the way the
 plugins do and returns the rule set with its warnings.
 

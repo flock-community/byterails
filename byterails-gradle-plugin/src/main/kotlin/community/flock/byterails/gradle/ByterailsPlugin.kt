@@ -21,7 +21,10 @@ class ByterailsPlugin : Plugin<Project> {
         // The root project configures what is shared: a module project inherits its base package, and
         // the root project's slices, base rules and default rules stay with the root rules file.
         val rootExtension = if (project === project.rootProject) null else project.rootProject.extensions.findByType(ByterailsExtension::class.java)
-        if (rootExtension != null) extension.basePackage.convention(rootExtension.basePackage)
+        if (rootExtension != null) {
+            extension.basePackage.convention(rootExtension.basePackage)
+            extension.sliceLayout.convention(rootExtension.sliceLayout)
+        }
 
         val tool = project.configurations.create(TOOL_CONFIGURATION) { configuration ->
             configuration.isCanBeConsumed = false
@@ -45,6 +48,7 @@ class ByterailsPlugin : Plugin<Project> {
             task.verbose.set(extension.verbose)
             task.basePackage.set(extension.basePackage)
             task.slices.set(project.provider { if (extension.module.isPresent) rootExtension?.slices?.get().orEmpty() else extension.slices.get() })
+            task.sliceLayout.set(project.provider { if (extension.module.isPresent) rootExtension?.sliceLayout?.orNull else extension.sliceLayout.orNull })
             task.defaultRules.set(project.provider { if (extension.module.isPresent) rootExtension?.defaultRules?.get().orEmpty() else extension.defaultRules.get() })
             task.baseRules.set(project.provider { if (extension.module.isPresent) rootExtension?.baseRules?.get().orEmpty() else extension.baseRules.get() })
             task.module.set(extension.module)
@@ -78,7 +82,10 @@ class ByterailsPlugin : Plugin<Project> {
             project.rootProject.allprojects.mapNotNull { candidate ->
                 val extension = candidate.extensions.findByType(ByterailsExtension::class.java) ?: return@mapNotNull null
                 val name = extension.module.orNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                ModuleSpec(name, extension.moduleRulesFile.orNull?.asFile?.takeIf { it.isFile }, extension.slices.get(), extension.defaultRules.get(), extension.baseRules.get())
+                ModuleSpec(
+                    name, extension.moduleRulesFile.orNull?.asFile?.takeIf { it.isFile }, extension.slices.get(), extension.defaultRules.get(),
+                    extension.baseRules.get(), extension.sliceLayout.orNull,
+                )
             }
 
         fun pluginVersion(): String =

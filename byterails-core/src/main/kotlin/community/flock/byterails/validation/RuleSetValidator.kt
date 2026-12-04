@@ -47,7 +47,7 @@ object RuleSetValidator {
         val moduleRoots = ruleSet.modules.associateBy { it.prefix }
         // A slice template line stands in every slice, so its naming block is reported once.
         val reported = HashSet<SourceLocation?>()
-        ruleSet.packages.groupBy { it.prefix }.values
+        ruleSet.packages.groupBy { it.prefix to it.hasPackage }.values
             .filter { it.size > 1 }
             .forEach { same ->
                 val module = moduleRoots[same.first().prefix]
@@ -95,8 +95,8 @@ object RuleSetValidator {
                 val aOwner = a.origin!!
                 val bOwner = b.origin!!
                 // Narrowing inside the owner's own subtree is fine: the child claims part of what the parent owns.
-                val narrowing = (aOwner.covers(bOwner.prefix) && a.rule.prefix.covers(b.rule.prefix)) ||
-                    (bOwner.covers(aOwner.prefix) && b.rule.prefix.covers(a.rule.prefix))
+                val narrowing = (resolved.isInside(bOwner, aOwner) && a.rule.prefix.covers(b.rule.prefix)) ||
+                    (resolved.isInside(aOwner, bOwner) && b.rule.prefix.covers(a.rule.prefix))
                 if (narrowing) continue
                 problems += error(
                     "${b.rule.text} in ${bOwner.text} clashes with ${a.rule.text} in ${aOwner.text}${at(a.rule.location)}; packages can share the same prefix, not overlapping ones",
@@ -181,11 +181,12 @@ object RuleSetValidator {
             // An allow of the root prefix grants everything and describes no dependency, so it draws no edge.
             // Neither does an allow pointing into the package's own subtree, which it may reference anyway;
             // a module or slice root allows one of its packages so that its other packages may use it.
+            // The root of a layer-first slice covers no package, so nothing depends on it.
             val targets = resolved.effectiveRules(from)
                 .filter { it.rule.kind != RuleKind.DENY && !it.rule.isExported && !it.rule.prefix.isRoot && !from.covers(it.rule.prefix) }
                 .map { it.rule.prefix }
             declarations.filter { to ->
-                to !== from && targets.any { it.covers(to.prefix) || to.covers(it) }
+                to !== from && to.hasPackage && targets.any { it.covers(to.prefix) || to.covers(it) }
             }.map { index.getValue(it) }
         }
         for (component in Tarjan(declarations.size, edges).components()) {

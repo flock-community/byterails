@@ -12,6 +12,7 @@ import community.flock.byterails.model.Prefix
 import community.flock.byterails.model.ResolvedRuleSet
 import community.flock.byterails.model.RuleKind
 import community.flock.byterails.model.RuleSet
+import community.flock.byterails.model.SliceLayout
 import community.flock.byterails.model.withBasePackage
 import community.flock.byterails.model.withSlices
 import community.flock.byterails.validation.RuleSetValidator
@@ -221,5 +222,79 @@ class HexagonalSpringTest {
             ),
             warning.message,
         )
+    }
+
+    /** The same layout with the layers on top and the slices inside them: `com.acme.domain.model.orders`. */
+    private val layerFirst = RuleSet(emptyList(), emptyList())
+        .withBaseRules(listOf("kotlin"))
+        .withDefaultRules(listOf("hexagonalSpring"), sliced = true)
+        .withSlices(listOf("orders", "customers"), SliceLayout.LAYER_FIRST)
+        .withBasePackage("com.acme")
+
+    @Test
+    fun `layer-first, every slice lies in each package of the layout`() {
+        val layers = listOf(
+            "domain.model", "domain.ports", "domain.services", "application",
+            "adapters.inbound", "adapters.inbound.controllers", "adapters.inbound.controllers.error",
+            "adapters.outbound", "adapters.outbound.database", "adapters.outbound.database.mappers", "adapters.outbound.database.model",
+        )
+        assertEquals(
+            listOf("com.acme", "com.acme.config") +
+                listOf("com.acme.orders") + layers.map { "com.acme.$it.orders" } +
+                listOf("com.acme.customers") + layers.map { "com.acme.$it.customers" },
+            layerFirst.packages.map { it.name },
+        )
+        assertEquals(emptyList(), RuleSetValidator.validate(layerFirst))
+    }
+
+    @Test
+    fun `layer-first, the layout allows and forbids what it does slice-first`() {
+        val checker = Checker(layerFirst)
+        val getMapping = "org.springframework.web.bind.annotation.GetMapping"
+        assertEquals(
+            emptyList(),
+            checker.checkClass(
+                cls(
+                    "com.acme.adapters.inbound.controllers.orders.OrderController", getMapping, "org.springframework.http.ResponseEntity",
+                    "com.acme.application.orders.PlaceOrder", "com.acme.domain.services.orders.OrderService", "com.acme.domain.model.orders.Order",
+                ),
+            ),
+            "the controllers inherit what adapters.inbound may use",
+        )
+        val outbound = checker.checkClass(cls("com.acme.adapters.inbound.controllers.orders.OrderController", "com.acme.adapters.outbound.database.orders.OrderTable")).single()
+        assertEquals(ViolationKind.DENIED, outbound.kind)
+        assertEquals("deny(\"com.acme.adapters.outbound.database.orders\")", outbound.rule?.text, "deny(\"adapters.outbound\") stands for every package beneath it")
+        val web = checker.checkClass(cls("com.acme.application.orders.PlaceOrder", getMapping)).single()
+        assertEquals(ViolationKind.EXCLUSIVE, web.kind)
+        assertTrue(web.message.endsWith("which only com.acme.adapters.inbound.controllers.orders and 1 more slice may use"), web.message)
+        assertEquals(
+            emptyList(),
+            checker.checkClass(cls("com.acme.adapters.inbound.controllers.error.orders.ErrorAdvice", getMapping, "org.springframework.web.servlet.NoHandlerFoundException")),
+            "the error handlers lie inside the controllers that own the web annotations",
+        )
+        val misnamed = checker.checkClass(cls("com.acme.domain.ports.orders.OrderGateway", "com.acme.domain.model.orders.Order")).single()
+        assertEquals(ViolationKind.NAMING, misnamed.kind)
+    }
+
+    @Test
+    fun `layer-first, a fix in the slice block names the slice's packages as the template does`() {
+        val checker = Checker(layerFirst)
+        val inward = checker.checkClass(cls("com.acme.domain.model.orders.Order", "com.acme.application.orders.PlaceOrder")).single()
+        assertEquals(ViolationKind.NOT_ALLOWED, inward.kind)
+        assertEquals("add pkg(\"domain.model\") { allow(\"application\") } to slice { }", inward.fix)
+        val across = checker.checkClass(cls("com.acme.domain.model.orders.Order", "com.acme.domain.model.customers.Customer")).single()
+        assertEquals(
+            "add pkg(\"domain.model\") { allow(\"com.acme.domain.model.customers\") } to slice { }",
+            across.fix,
+            "another slice's package is written out in full, since inside slice { } domain.model.customers would be read relative to the slice",
+        )
+        val applied = byterails {
+            kotlin()
+            hexagonalSpring()
+            slice {
+                pkg("domain.model") { allow("com.acme.domain.model.customers") }
+            }
+        }.withSlices(listOf("orders", "customers"), SliceLayout.LAYER_FIRST).withBasePackage("com.acme")
+        assertEquals(emptyList(), Checker(applied).checkClass(cls("com.acme.domain.model.orders.Order", "com.acme.domain.model.customers.Customer")), "the fix, applied, settles it")
     }
 }
