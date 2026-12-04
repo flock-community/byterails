@@ -49,10 +49,11 @@ object ClassFileAnalyzer {
         private val recordComponents = LinkedHashMap<String, String>()
         private val fieldNames = LinkedHashSet<String>()
         private val syntheticMembers = LinkedHashSet<Site>()
+        private var firstLine: Int? = null
 
         fun result() = AnalyzedClass(
             className, sourceFile, access, annotations.toList(), references.toList(),
-            enclosingClass, enclosingMethod, kotlinKind, recordComponents.toMap(), fieldNames.toSet(), syntheticMembers.toSet(),
+            enclosingClass, enclosingMethod, kotlinKind, recordComponents.toMap(), fieldNames.toSet(), syntheticMembers.toSet(), firstLine,
         )
 
         override fun visit(version: Int, access: Int, name: String, signature: String?, superName: String?, interfaces: Array<String>?) {
@@ -66,7 +67,11 @@ object ClassFileAnalyzer {
 
         override fun visitSource(source: String?, debug: String?) {
             sourceFile = source
+            inlined = debug?.let(InlinedLines::parse)
         }
+
+        /** Where the code inlined from other files was called, read from the SMAP before the methods are visited. */
+        private var inlined: InlinedLines? = null
 
         override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor {
             annotations += ClassName(Type.getType(descriptor).internalName)
@@ -136,7 +141,10 @@ object ClassFileAnalyzer {
             private var line: Int? = null
 
             override fun visitLineNumber(line: Int, start: Label) {
-                this.line = line
+                // Code inlined from another file is numbered past the end of this one; it counts at the line of the call.
+                val own = inlined?.callSite(line) ?: line
+                this.line = own
+                if (own < (firstLine ?: Int.MAX_VALUE)) firstLine = own
             }
 
             override fun visitAnnotationDefault(): AnnotationVisitor = valuesVisitor(site, null)
@@ -283,6 +291,42 @@ object ClassFileAnalyzer {
             override fun visitExceptionType(): SignatureVisitor = this
             override fun visitArrayType(): SignatureVisitor = this
             override fun visitTypeArgument(wildcard: Char): SignatureVisitor = this
+        }
+    }
+}
+
+/**
+ * The `KotlinDebug` stratum of the SMAP the Kotlin compiler writes into a class that calls an inline
+ * function of another file. The body of such a call is numbered past the last line of the class's own
+ * file, and this stratum maps every such line back to the line of the call. A class without the
+ * stratum, as every Java class, has no inlined lines.
+ */
+internal class InlinedLines private constructor(private val ranges: List<Range>) {
+
+    /** Output lines [first] to [last] are code inlined at line [callSite]. */
+    private class Range(val first: Int, val last: Int, val callSite: Int)
+
+    /** The line of the call [line] was inlined at, or null when [line] is a line of the file itself. */
+    fun callSite(line: Int): Int? = ranges.firstOrNull { line in it.first..it.last }?.callSite
+
+    companion object {
+        /** `InputStartLine[#FileId][,RepeatCount]:OutputStartLine[,OutputLineIncrement]`, as JSR-45 writes a line section entry. */
+        private val ENTRY = Regex("""(\d+)(?:#\d+)?(?:,(\d+))?:(\d+)(?:,(\d+))?""")
+
+        fun parse(smap: String): InlinedLines? {
+            val lines = smap.lineSequence().map { it.trim() }.toList()
+            val stratum = lines.indexOf("*S KotlinDebug").takeIf { it >= 0 } ?: return null
+            val section = lines.drop(stratum + 1).dropWhile { it != "*L" }.drop(1).takeWhile { !it.startsWith("*") }
+            val ranges = section.mapNotNull { ENTRY.matchEntire(it) }.flatMap { entry ->
+                val (input, repeat, output, increment) = entry.destructured
+                val count = repeat.toIntOrNull() ?: 1
+                val step = increment.toIntOrNull() ?: 1
+                (0 until count).map { i ->
+                    val first = output.toInt() + i * step
+                    Range(first, first + step - 1, input.toInt() + i)
+                }
+            }
+            return InlinedLines(ranges).takeIf { ranges.isNotEmpty() }
         }
     }
 }

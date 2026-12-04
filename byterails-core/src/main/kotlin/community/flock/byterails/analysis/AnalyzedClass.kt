@@ -33,6 +33,8 @@ data class AnalyzedClass(
     val fieldNames: Set<String> = emptySet(),
     /** The members the compiler flagged synthetic or bridge. */
     val syntheticMembers: Set<Site> = emptySet(),
+    /** The lowest source line the class file records, or null for a class without line numbers. */
+    val firstLine: Int? = null,
 ) {
     val isSynthetic: Boolean get() = access and Opcodes.ACC_SYNTHETIC != 0
 

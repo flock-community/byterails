@@ -83,16 +83,63 @@ data class DeclarationRef(
  * One place in a class where the referenced type was found, and the member a developer would recognise
  * it by: the name of a field or method, `the constructor`, `the class declaration`, or, for a lambda or
  * anonymous class, the method it was written in. Null when the compiler generated the member.
+ * [className] is the class whose class file holds the reference and [target] the type it names: a
+ * violation for an import holds the occurrences of every class of the source file that uses what the
+ * import brings in.
  */
-data class Occurrence(val site: Site, val line: Int?, val member: String?)
+data class Occurrence(val site: Site, val line: Int?, val member: String?, val className: ClassName, val target: ClassName)
+
+/** What stands on the source line a violation is placed at. */
+enum class SourceForm {
+    /** An import of the type, of a class it is nested in, of a member of it, or of its package with a wildcard. */
+    IMPORT,
+
+    /** The code writes the type, or the top-level class it is nested in, out in full, package and all. */
+    QUALIFIED,
+
+    /**
+     * The source names the type neither way: it is inferred, inherited, inlined from a function of
+     * another package or emitted by the compiler. The line is the first that uses it.
+     */
+    USE,
+
+    /**
+     * The source file was not read, as in a run without source directories, so whether an import names
+     * the type is not known. The line is the first use the class file records, or the first line of the class.
+     */
+    CLASS_FILE,
+
+    /**
+     * The class: the line that declares it, or the first line its class file records when the source does
+     * not show it. A naming violation, or a class whose package statement was not found.
+     */
+    CLASS,
+
+    /** The package statement: an undeclared package, or a class compiled in the wrong module. */
+    PACKAGE,
+}
+
+/**
+ * The line of the source file a violation is placed at and what is written there: for [SourceForm.IMPORT]
+ * the statement, `import org.acme.Util.*`; for [SourceForm.QUALIFIED] the name as the code writes it,
+ * `org.acme.Order`; for the other forms the dotted name of the type, class or package. [line] is null
+ * only when neither the source nor the class file says where the class is.
+ */
+data class SourceRef(val line: Int?, val form: SourceForm, val text: String)
 
 /** Which module a class was compiled in and which module owns its package, for `WRONG_MODULE`. */
 data class ModuleMismatch(val compiledIn: ModuleRoot?, val owner: ModuleRoot?)
 
 /**
- * One class using one type it may not use, or one class in the wrong place or with the wrong name. A
- * reference violation lists every place the type was found in [occurrences]; the kinds that report the
- * class as a whole have none.
+ * One import of a type a package may not use, one line that writes such a type out in full, or one
+ * class in the wrong place or with the wrong name; [source] says which line of [sourceFile] it is.
+ * The classes compiled from one source file share its imports, so a reference violation stands for
+ * every class, lambda and member of the file that uses what the import brings in: [className] and
+ * [target] are the first of them, and [occurrences] lists every place a class file names one of the
+ * types. The kinds that report the class as a whole have no occurrences.
+ *
+ * [Checker.checkClass] finds the violations of one class, one per referenced type and not yet placed
+ * in the source; [Checker.check] places them and folds them per import.
  */
 data class Violation(
     val kind: ViolationKind,
@@ -126,12 +173,20 @@ data class Violation(
      * Java or Kotlin standard library in a build that evidently has no base rules. It still counts.
      */
     val unlisted: Boolean = false,
+    /** The line of [sourceFile] the violation stands at, and what is written there; null until [Checker.check] places it. */
+    val source: SourceRef? = null,
 ) {
     /** The class this violation is reported under: [owner] when there is one, else the class itself. */
     val reportedClass: ClassName get() = owner ?: className
 
     /** The distinct source lines of the occurrences, in order. */
     val lines: List<Int> get() = occurrences.mapNotNull { it.line }.distinct().sorted()
+
+    /** Every type the violation stands for, [target] first: more than one when an import brings in several. */
+    val targets: List<ClassName> get() = (listOfNotNull(target) + occurrences.map { it.target }).distinct()
+
+    /** `/work/shop/src/main/kotlin/com/acme/domain/Order.kt:12`: the source file and the line the violation stands at. */
+    val location: String get() = (sourceFile ?: "(no source file)") + (source?.line?.let { ":$it" } ?: "")
 }
 
 /** The declaration a package falls under and every rule in effect for it, root rules first. */

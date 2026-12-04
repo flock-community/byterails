@@ -4,6 +4,7 @@ import community.flock.byterails.analysis.ClassDirScanner
 import community.flock.byterails.analysis.Site
 import community.flock.byterails.check.CheckResult
 import community.flock.byterails.check.Checker
+import community.flock.byterails.check.SourceForm
 import community.flock.byterails.check.Violation
 import community.flock.byterails.check.ViolationKind
 import kotlin.test.Test
@@ -47,9 +48,14 @@ class CheckerTest {
     }
 
     @Test
-    fun `suspend lambda classes are checked as their own classes`() {
-        val nested = result.violations.filter { it.className.name.startsWith("fixtures.app.domain.OrderService\$later") }
-        assertTrue(nested.any { it.kind == ViolationKind.EXCLUSIVE && it.targets("fixtures.lib.web.RestTemplate") })
+    fun `suspend lambda classes are checked as their own classes and fold into the violation of their source file`() {
+        val lambda = Checker(Fixtures.rules()).checkClass(Fixtures.analyze("fixtures.app.domain.OrderService\$later\$fetch\$1"))
+            .single { it.targets("fixtures.lib.web.RestTemplate") }
+        assertEquals(ViolationKind.EXCLUSIVE, lambda.kind)
+        assertEquals("fixtures.app.domain.OrderService", lambda.reportedClass.name, "a suspend lambda is reported under the class it was written in")
+        val folded = on("fixtures.app.domain.OrderService").single { it.targets("fixtures.lib.web.RestTemplate") }
+        assertTrue(folded.occurrences.any { it.className == lambda.className }, folded.occurrences.toString())
+        assertTrue(result.violations.none { it.className == lambda.className }, "the lambda shares the imports of its file")
     }
 
     @Test
@@ -129,16 +135,29 @@ class CheckerTest {
     }
 
     @Test
-    fun `the result counts classes and packages and orders violations by package and class`() {
+    fun `the result counts classes and packages and orders violations by package, source file and line`() {
         assertTrue(result.classCount > 20, "classCount=${result.classCount}")
         assertTrue(result.packageCount >= 11, "packageCount=${result.packageCount}")
-        val names = result.violations.map { it.className.packageName + " " + it.className.name }
-        assertEquals(names.sorted(), names)
+        val places = result.violations.map { Triple(it.className.packageName, it.sourceFile ?: "", it.source?.line ?: Int.MAX_VALUE) }
+        assertEquals(places.sortedWith(compareBy({ it.first }, { it.second }, { it.third })), places)
     }
 
     @Test
-    fun `the same violation is reported once per class and target, with every site as an occurrence`() {
-        val keys = result.violations.map { it.className to it.target }
+    fun `without the sources every violation is placed at a line the class file records`() {
+        assertTrue(result.violations.all { it.sourceFile != null && it.source?.line != null }, result.violations.filter { it.source?.line == null }.toString())
+        val references = result.violations.filter { it.target != null }
+        assertTrue(references.all { it.source?.form == SourceForm.CLASS_FILE }, "nothing says whether an import names the type")
+        val caught = on("fixtures.app.domain.OrderService").single { it.targets("java.io.PrintStream") }
+        assertEquals(22, caught.source?.line, "the first line that uses the type")
+        val signatureOnly = on("fixtures.app.domain.OrderService").single { it.targets("fixtures.lib.persistence.EntityManager") }
+        assertEquals(11, signatureOnly.source?.line, "a type found in a signature only is placed at the first line of the class")
+        val timed = on("fixtures.app.domain.OrderService").single { it.targets("fixtures.lib.util.Timer") }
+        assertEquals(listOf(44), timed.lines, "code inlined from another file counts at the line of the call")
+    }
+
+    @Test
+    fun `the same violation is reported once per source file and type, with every site as an occurrence`() {
+        val keys = result.violations.map { Triple(it.sourceFile, it.target, it.kind) }
         assertEquals(keys.distinct().size, keys.size)
         val caught = on("fixtures.app.domain.OrderService").single { it.targets("java.io.PrintStream") }
         assertEquals(listOf("local", "caught"), caught.occurrences.map { it.member }.distinct())
@@ -150,11 +169,10 @@ class CheckerTest {
         val point = on("fixtures.app.javainterop.JavaUser\$Point").single { it.targets("fixtures.lib.jooq.DSLContext") }
         assertEquals(listOf("ctx"), point.occurrences.mapNotNull { it.member }.distinct(), "the record component; accessor, constructor, equals, hashCode and toString are generated")
         assertEquals(5, point.occurrences.filter { it.member == null }.map { it.site }.distinct().size, point.occurrences.toString())
-        val lambda = on("fixtures.app.domain.OrderService\$later\$fetch\$1").single { it.targets("fixtures.lib.web.RestTemplate") }
-        assertEquals("fixtures.app.domain.OrderService", lambda.reportedClass.name, "a suspend lambda is reported under the class it was written in")
-        assertEquals(setOf("later"), lambda.occurrences.map { it.member }.toSet(), "and under the method it was written in")
-        val outer = on("fixtures.app.domain.OrderService").single { it.targets("fixtures.lib.web.RestTemplate") }
-        assertEquals(setOf("lambdaOnly", "later"), outer.occurrences.mapNotNull { it.member }.toSet(), "the lambda body method is named after its method")
+        val template = on("fixtures.app.domain.OrderService").single { it.targets("fixtures.lib.web.RestTemplate") }
+        val (lambda, outer) = template.occurrences.partition { it.className.name == "fixtures.app.domain.OrderService\$later\$fetch\$1" }
+        assertEquals(setOf("later"), lambda.map { it.member }.toSet(), "a suspend lambda is named after the method it was written in")
+        assertEquals(setOf("lambdaOnly", "later"), outer.mapNotNull { it.member }.toSet(), "the lambda body method is named after its method")
         val customer = result.violations.single { it.className.name == "fixtures.slices.customers.domain.Customer" }
         assertEquals(listOf("bus", "the constructor", "rename"), customer.occurrences.mapNotNull { it.member }.distinct())
     }

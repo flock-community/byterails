@@ -50,12 +50,15 @@ tasks.test {
     useJUnitPlatform()
     val fixtureClassDirs: FileCollection = fixtures.output.classesDirs
     inputs.files(fixtureClassDirs).withPropertyName("fixtureClassDirs").withPathSensitivity(PathSensitivity.RELATIVE)
-    jvmArgumentProviders.add(FixturesArgument(fixtureClassDirs))
+    // The tests that place violations at their imports read the fixture sources as well.
+    val fixtureSourceDirs: FileCollection = fixtures.allSource.sourceDirectories
+    inputs.files(fixtureSourceDirs).withPropertyName("fixtureSourceDirs").withPathSensitivity(PathSensitivity.RELATIVE)
+    jvmArgumentProviders.add(FixturesArgument(fixtureClassDirs, fixtureSourceDirs))
 }
 
 /** A named class rather than a lambda, so the configuration cache never sees the build script object. */
-class FixturesArgument(private val dirs: FileCollection) : CommandLineArgumentProvider {
-    override fun asArguments(): Iterable<String> = listOf("-Dbyterails.fixtures=${dirs.asPath}")
+class FixturesArgument(private val dirs: FileCollection, private val sources: FileCollection) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-Dbyterails.fixtures=${dirs.asPath}", "-Dbyterails.fixtureSources=${sources.asPath}")
 }
 
 publishing {

@@ -99,6 +99,11 @@ class ByterailsPluginFunctionalTest {
         val second = runner(dir).build()
         assertEquals(TaskOutcome.UP_TO_DATE, second.task(":byterailsCheck")?.outcome)
         assertTrue(second.output.contains("Reusing configuration cache") || second.output.contains("Configuration cache entry reused"), second.output)
+
+        // A violation stands at the line of its import, which an edit of the source alone can move: the sources are inputs.
+        File(dir, "src/main/java/${infra.first}").appendText("\n// the classes stay the same\n")
+        val third = runner(dir).build()
+        assertEquals(TaskOutcome.SUCCESS, third.task(":byterailsCheck")?.outcome)
     }
 
     @Test
@@ -109,7 +114,7 @@ class ByterailsPluginFunctionalTest {
         assertTrue(result.output.contains("  EXCLUSIVE    uses java.util, which only com.acme.infra may use"), result.output)
         assertTrue(result.output.contains("rule     exclusive(\"java.util\") in pkg(\"com.acme.infra\") at ${path(dir, "byterails.kts")}:6"), result.output)
         assertTrue(result.output.contains("fix      move the code to com.acme.infra, or add exclusive(\"java.util\") to pkg(\"com.acme.domain\") to own it too"), result.output)
-        assertTrue(result.output.contains("    ${path(dir, "src/main/java/com/acme/domain/OrderList.java")}  OrderList uses List in orders"), result.output)
+        assertTrue(result.output.contains("    ${path(dir, "src/main/java/com/acme/domain/OrderList.java")}:3  import java.util.List"), result.output)
         assertTrue(result.output.contains("byterails: 1 violation in 1 group, 3 classes, 2 packages"), result.output)
         assertTrue(result.output.contains("byterails: 1 violation, listed above; every reference is in ${path(dir, "build/reports/byterails/violations.json")}"), result.output)
     }
@@ -131,9 +136,10 @@ class ByterailsPluginFunctionalTest {
         assertTrue(verbose.output.contains("byterails: rules    ${path(dir, "byterails.kts")}"), verbose.output)
         assertTrue(verbose.output.contains("byterails: build    no base package, slices or modules"), verbose.output)
         assertTrue(
-            verbose.output.contains("byterails: EXCLUSIVE    ${path(dir, "src/main/java/com/acme/domain/OrderList.java")}  com.acme.domain.OrderList.orders uses java.util.List; exclusive(\"java.util\") in pkg(\"com.acme.infra\") at ${path(dir, "byterails.kts")}:6"),
+            verbose.output.contains("byterails: EXCLUSIVE    ${path(dir, "src/main/java/com/acme/domain/OrderList.java")}:3  import java.util.List; exclusive(\"java.util\") in pkg(\"com.acme.infra\") at ${path(dir, "byterails.kts")}:6"),
             verbose.output,
         )
+        assertTrue(verbose.output.contains("byterails:              ${path(dir, "src/main/java/com/acme/domain/OrderList.java")}  com.acme.domain.OrderList.orders uses java.util.List"), verbose.output)
         assertTrue(verbose.output.contains("byterails: rules of com.acme.domain: pkg(\"com.acme.domain\") at ${path(dir, "byterails.kts")}:3"), verbose.output)
         assertTrue(verbose.output.contains("byterails:   allow(\"java.lang\") at the top of ${path(dir, "byterails.kts")}:2"), verbose.output)
         assertTrue(verbose.output.contains("byterails: 1 violation, listed above; every reference is in ${path(dir, "build/reports/byterails/violations.json")} and in the output of -Pbyterails.verbose=true"), verbose.output)
@@ -209,7 +215,7 @@ class ByterailsPluginFunctionalTest {
         )
         val result = runner(dir).buildAndFail()
         assertTrue(result.output.contains("  NOT ALLOWED  uses com.acme.sales.domain, which no rule allows"), result.output)
-        assertTrue(result.output.contains("Invoice.java  Invoice uses Sale in notAllowed"), result.output)
+        assertTrue(result.output.contains("Invoice.java:4  com.acme.sales.domain.Sale written out in full"), result.output)
         assertTrue(!result.output.contains("allowedThroughExport"), "the exported api is allowed: " + result.output)
         assertTrue(result.output.contains("may use  com.acme.billing.api, com.acme.sales.api, java.lang"), result.output)
         assertTrue(result.output.contains("fix      add allow(\"sales.domain\") to pkg(\"billing.domain\")"), result.output)
@@ -238,7 +244,7 @@ class ByterailsPluginFunctionalTest {
         assertTrue(result.output.contains("  NOT ALLOWED  uses com.acme.sales, which no rule allows"), result.output)
         assertTrue(result.output.contains("declared pkg(\"com.acme.sales.domain\") from the hexagonal rule set, isolated"), result.output)
         assertTrue(result.output.contains("may use  [hexagonal], [java]"), result.output)
-        assertTrue(result.output.contains("Leak.java  Leak uses Gateway in gateway"), result.output)
+        assertTrue(result.output.contains("Leak.java:2  com.acme.sales.Gateway written out in full"), result.output)
         assertTrue(!result.output.contains("viaTheJavaSet"), "the java base rules reach the isolated domain: " + result.output)
         assertTrue(result.output.contains("byterails: [hexagonal] stands for the language baseline: kotlin, org.jetbrains.annotations, java.lang, java.util, java.time, java.math, java.text"), result.output)
         assertTrue(result.output.contains("byterails: 1 violation in 1 group, 3 classes, 2 packages"), result.output)
@@ -355,18 +361,18 @@ class ByterailsPluginFunctionalTest {
 
         assertEquals(TaskOutcome.FAILED, result.task(":customers:byterailsCheck")?.outcome, output)
         assertTrue(output.contains("  NOT ALLOWED  uses com.acme.orders.domain, which no rule allows"), output)
-        assertTrue(output.contains("Customer.java  Customer uses Order in order"), output)
+        assertTrue(output.contains("Customer.java:4  com.acme.orders.domain.Order written out in full"), output)
         assertTrue(output.contains("may use  com.acme.orders.api, java.lang"), output)
         assertTrue(!output.contains("uses OrderApi"), "the exported api package is allowed: " + output)
         assertTrue(output.contains("  EXCLUSIVE    uses java.util, which only com.acme.orders.domain may use"), output)
-        assertTrue(output.contains("Customer.java  Customer uses List in names"), output)
+        assertTrue(output.contains("Customer.java:5  java.util.List written out in full"), output)
         assertTrue(output.contains("rule     exclusive(\"java.util\") in pkg(\"com.acme.orders.domain\") at ${path(dir, "orders/byterails.kts")}:7"), output)
         assertTrue(output.contains("  WRONG MODULE is compiled in module \"customers\" but lies outside its package com.acme.customers"), output)
-        assertTrue(output.contains("    ${path(dir, "customers/src/main/java/com/acme/shared/Misplaced.java")}  Misplaced"), output)
+        assertTrue(output.contains("    ${path(dir, "customers/src/main/java/com/acme/shared/Misplaced.java")}:1  Misplaced"), output)
 
         assertEquals(TaskOutcome.FAILED, result.task(":common:byterailsCheck")?.outcome, output)
         assertTrue(output.contains("  WRONG MODULE belongs to module \"orders\", which owns com.acme.orders, but is compiled outside the modules"), output)
-        assertTrue(output.contains("    ${path(dir, "common/src/main/java/com/acme/orders/Stray.java")}  Stray"), output)
+        assertTrue(output.contains("    ${path(dir, "common/src/main/java/com/acme/orders/Stray.java")}:1  Stray"), output)
 
         assertEquals(TaskOutcome.FAILED, result.task(":billing:byterailsCheck")?.outcome, output)
         assertTrue(output.contains("is a module rules file, but the project sets no module name"), output)

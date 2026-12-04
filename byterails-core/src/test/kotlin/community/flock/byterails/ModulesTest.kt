@@ -258,7 +258,7 @@ class ModulesTest {
             listOf(
                 "byterails: WRONG MODULE fixtures.app.domain is compiled in module \"slices.orders\" but lies outside its package fixtures.slices.orders",
                 "  fix      move the classes under fixtures.slices.orders, or into the project of the module that owns them",
-                "  Order.kt  Order",
+                "  Order.kt:6  Order",
             ),
             ConsoleReporter.render(ViolationGroup.of(listOf(app)).single()),
         )

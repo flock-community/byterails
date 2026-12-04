@@ -6,7 +6,8 @@ String root = basedir.getCanonicalPath() + File.separator;
 String[] expected = {
     "byterails: rules    " + root + "byterails.kts",
     "byterails: build    base package com.acme",
-    "byterails: EXCLUSIVE    " + root + "src/main/java/com/acme/domain/OrderList.java  com.acme.domain.OrderList.orders uses java.util.List; exclusive(\"java.util\") in pkg(\"com.acme.infra\") at " + root + "byterails.kts:6",
+    "byterails: EXCLUSIVE    " + root + "src/main/java/com/acme/domain/OrderList.java:3  import java.util.List; exclusive(\"java.util\") in pkg(\"com.acme.infra\") at " + root + "byterails.kts:6",
+    "byterails:              " + root + "src/main/java/com/acme/domain/OrderList.java  com.acme.domain.OrderList.orders uses java.util.List",
     "byterails: rules of com.acme.domain: pkg(\"com.acme.domain\") at " + root + "byterails.kts:3",
     "byterails:   allow(\"java.lang\") at the top of " + root + "byterails.kts:2",
     "  EXCLUSIVE    uses java.util, which only com.acme.infra may use",
