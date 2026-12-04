@@ -80,7 +80,7 @@ class ResolvedRuleSet(val ruleSet: RuleSet) {
 
     /**
      * The declaration itself and every declaration enclosing it, outermost first: those whose subtree it
-     * lies in, and in a layer-first slice the slice root and the packages of the template that enclose
+     * lies in, and in a slice placed as `{pkg}.{slice}` the slice root and the packages of the template that enclose
      * its own; see [PackageDeclaration.encloses].
      */
     fun chain(declaration: PackageDeclaration): List<PackageDeclaration> =
@@ -121,7 +121,7 @@ class ResolvedRuleSet(val ruleSet: RuleSet) {
 
     /**
      * True when [declaration] lies inside the subtree owned by [owner], the owner itself included; in a
-     * layer-first slice, when it inherits from [owner].
+     * slice placed as `{pkg}.{slice}`, when it inherits from [owner].
      */
     fun isInside(declaration: PackageDeclaration?, owner: PackageDeclaration): Boolean =
         declaration != null && owner.encloses(declaration)

@@ -2,7 +2,7 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.acme</groupId>
-  <artifactId>layer-first</artifactId>
+  <artifactId>slice-pattern</artifactId>
   <version>1.0</version>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
@@ -20,7 +20,7 @@
             <slice>sales</slice>
             <slice>billing</slice>
           </slices>
-          <sliceLayout>layerFirst</sliceLayout>
+          <slicePattern>{pkg}.{slice}</slicePattern>
         </configuration>
         <executions>
           <execution>

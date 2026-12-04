@@ -1,41 +1,48 @@
 package community.flock.byterails.model
 
 /**
- * Where the slices of an application lie relative to its layers, a build setting next to the slices.
- * The `slice { }` block reads the same in both: it describes one slice, its packages relative to it.
+ * Where the packages of a slice lie, a build setting next to the slices: `{slice}.{pkg}` puts the
+ * packages of the `slice { }` block inside each slice, `{pkg}.{slice}` puts each slice inside the
+ * packages of the block. The block reads the same in both: it describes one slice, its packages
+ * relative to it.
  */
-enum class SliceLayout(
-    /** The name the build and the CLI use: `sliceLayout.set("layerFirst")`. */
-    val id: String,
+enum class SlicePattern(
+    /** The text the build and the CLI use: `slicePattern.set("{pkg}.{slice}")`. */
+    val text: String,
 ) {
     /**
-     * `com.acme.orders.domain`: a slice is a package under the base package and its layers lie in it.
-     * The slice root covers the whole slice. The default.
+     * `com.acme.orders.domain`: a slice is a package under the base package and the packages of the
+     * template lie in it. The slice root covers the whole slice. The default.
      */
-    SLICE_FIRST("sliceFirst"),
+    SLICE_PKG("{slice}.{pkg}"),
 
     /**
-     * `com.acme.domain.orders`: the layers are the packages under the base package, and a slice is a
+     * `com.acme.domain.orders`: the packages of the template lie under the base package, and a slice is a
      * package in each of them, the name of the slice coming after the package of the template. The slice
      * has no package of its own; its root holds the rules every package of the slice inherits.
      */
-    LAYER_FIRST("layerFirst"),
+    PKG_SLICE("{pkg}.{slice}"),
     ;
 
     companion object {
         /**
-         * The layout named [text], [SLICE_FIRST] for a blank or absent one.
+         * The pattern [text] stands for, [SLICE_PKG] for a blank or absent one. Spaces are ignored.
          *
-         * @throws ConfigException for a name that is not a layout, with the names that are.
+         * @throws ConfigException for a text that is not a pattern, with the patterns that are.
          */
-        fun parse(text: String?): SliceLayout {
-            val name = text?.trim().orEmpty()
-            if (name.isEmpty()) return SLICE_FIRST
-            entries.firstOrNull { it.id == name }?.let { return it }
-            fun simple(value: String) = value.filter { it.isLetter() }.lowercase()
-            val meant = entries.firstOrNull { simple(it.id) == simple(name) }?.let { "; did you mean \"${it.id}\"?" } ?: ""
+        fun parse(text: String?): SlicePattern {
+            val written = text?.trim().orEmpty()
+            if (written.isEmpty()) return SLICE_PKG
+            entries.firstOrNull { it.text == written.filterNot(Char::isWhitespace) }?.let { return it }
+            // "{layer}.{slice}" or "${slice}.${pkg}": the side that names the slice says which was meant.
+            val sides = written.split('.').map { "slice" in it.lowercase() }
+            val meant = when (sides) {
+                listOf(false, true) -> PKG_SLICE
+                listOf(true, false) -> SLICE_PKG
+                else -> null
+            }?.let { "; did you mean \"${it.text}\"?" } ?: ""
             throw ConfigException(
-                "the slice layout \"$name\" is not known; it is ${entries.joinToString(" or ") { it.id }}$meant",
+                "the slice pattern \"$written\" is not known; it is ${entries.joinToString(" or ") { "\"${it.text}\"" }}$meant",
                 phase = ConfigPhase.SETTINGS,
             )
         }
@@ -59,11 +66,11 @@ data class SliceTemplate(
     val packages: List<PackageDeclaration>,
     val location: SourceLocation?,
 ) {
-    /** The ordinary declarations this template stands for, one set per slice, laid out as [layout] says. */
-    fun expand(slices: List<Prefix>, layout: SliceLayout = SliceLayout.SLICE_FIRST): List<PackageDeclaration> {
+    /** The ordinary declarations this template stands for, one set per slice, placed as [pattern] says. */
+    fun expand(slices: List<Prefix>, pattern: SlicePattern = SlicePattern.SLICE_PKG): List<PackageDeclaration> {
         val id = location?.toString() ?: "slice"
         return slices.flatMap { slice ->
-            val placement = Placement(slice, layout)
+            val placement = Placement(slice, pattern)
             // A template exclusive is owned by every slice together, so one line gets one group; a rule
             // set's exclusive already carries such a group, and any other rule keeps the group it came with.
             // A line that stands for more than one package of the slice owns each of them by a group of its own.
@@ -81,20 +88,20 @@ data class SliceTemplate(
             }
             val exportedAllows = slices.filter { it != slice }.flatMap { other ->
                 exported.flatMap { api ->
-                    Placement(other, layout).exported(api).map { placed ->
+                    Placement(other, pattern).exported(api).map { placed ->
                         Rule(RuleKind.ALLOW, placed, location, "${Rule.EXPORTED_GROUP}$id:${api.name}")
                     }
                 }
             }
             val sliceDeclaration = PackageDeclaration(
                 placement.root, rules.flatMap(::resolve) + exportedAllows, naming, location,
-                role = DeclarationRole.SLICE_ROOT, slice = SliceMember(slice, Prefix.ROOT, layout),
+                role = DeclarationRole.SLICE_ROOT, slice = SliceMember(slice, Prefix.ROOT, pattern),
             )
             val packageDeclarations = packages.map { template ->
                 template.copy(
                     prefix = placement.place(template.prefix),
                     rules = template.rules.flatMap(::resolve),
-                    slice = SliceMember(slice, template.prefix, layout),
+                    slice = SliceMember(slice, template.prefix, pattern),
                 )
             }
             listOf(sliceDeclaration) + packageDeclarations
@@ -102,18 +109,18 @@ data class SliceTemplate(
     }
 
     /** Where the packages of the template lie in one [slice]. */
-    private inner class Placement(private val slice: Prefix, private val layout: SliceLayout) {
+    private inner class Placement(private val slice: Prefix, private val pattern: SlicePattern) {
 
-        /** The slice root's prefix: the slice itself, which in the layer-first layout no package has. */
+        /** The slice root's prefix: the slice itself, which with `{pkg}.{slice}` no package has. */
         val root: Prefix get() = slice
 
         /**
-         * The package of the template [template] in this slice, followed by [rest]: `orders.domain` in the
-         * slice-first layout and `domain.orders` in the layer-first one.
+         * The package of the template [template] in this slice, followed by [rest]: `orders.domain` with
+         * `{slice}.{pkg}` and `domain.orders` with `{pkg}.{slice}`.
          */
-        fun place(template: Prefix, rest: Prefix = Prefix.ROOT): Prefix = when (layout) {
-            SliceLayout.SLICE_FIRST -> Prefix.concat(Prefix.concat(slice, template), rest)
-            SliceLayout.LAYER_FIRST -> Prefix.concat(Prefix.concat(template, slice), rest)
+        fun place(template: Prefix, rest: Prefix = Prefix.ROOT): Prefix = when (pattern) {
+            SlicePattern.SLICE_PKG -> Prefix.concat(Prefix.concat(slice, template), rest)
+            SlicePattern.PKG_SLICE -> Prefix.concat(Prefix.concat(template, slice), rest)
         }
 
         /**
@@ -121,7 +128,7 @@ data class SliceTemplate(
          * the template it stands for; empty when it points outside the template's packages and is taken as
          * written. The slice root would cover any candidate, so only the template packages decide.
          *
-         * Slice-first, that is one prefix under the slice. Layer-first, the packages of the template no
+         * With `{slice}.{pkg}` that is one prefix under the slice. With `{pkg}.{slice}` the packages of the template no
          * longer lie beneath one another, so a prefix stands for the place of the deepest template package
          * that covers it, the rest of the name after the slice, and for the package of every template
          * package it covers: `adapters` in the slice `orders` is `adapters.inbound.orders` and
@@ -129,7 +136,7 @@ data class SliceTemplate(
          */
         fun resolve(prefix: Prefix): List<Pair<Prefix, Prefix>> {
             if (packages.none { it.touches(prefix) }) return emptyList()
-            if (layout == SliceLayout.SLICE_FIRST) return listOf(prefix to Prefix.concat(slice, prefix))
+            if (pattern == SlicePattern.SLICE_PKG) return listOf(prefix to Prefix.concat(slice, prefix))
             val enclosing = packages.filter { it.covers(prefix) }.maxByOrNull { it.prefix.depth }
             val within = packages.filter { prefix.covers(it.prefix) && it.prefix != enclosing?.prefix }
             val own = enclosing?.let { prefix to place(it.prefix, prefix.drop(it.prefix.depth)) }
@@ -144,13 +151,13 @@ data class SliceTemplate(
 
 /**
  * Applies the rule set's slice template to the named [slices], which are package names relative to
- * the base package, laid out as [layout] says. Apply this before [withBasePackage].
+ * the base package, placed as [pattern] says. Apply this before [withBasePackage].
  *
  * @throws ConfigException when slices are named but the rules file has no `slice { }` block, or the
- *   rules file has one and no slices are named; and, for the layer-first layout, when the block declares
+ *   rules file has one and no slices are named; and, with `{pkg}.{slice}`, when the block declares
  *   no package or exports one it does not declare, since such a slice would have nowhere to be.
  */
-fun RuleSet.withSlices(slices: List<String>?, layout: SliceLayout = SliceLayout.SLICE_FIRST): RuleSet {
+fun RuleSet.withSlices(slices: List<String>?, pattern: SlicePattern = SlicePattern.SLICE_PKG): RuleSet {
     val names = slices.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
     val template = sliceTemplate
     if (template == null) {
@@ -170,28 +177,28 @@ fun RuleSet.withSlices(slices: List<String>?, layout: SliceLayout = SliceLayout.
             throw ConfigException("the slice name \"$name\" ${e.message}", phase = ConfigPhase.SETTINGS)
         }
     }
-    if (layout == SliceLayout.LAYER_FIRST) layerFirstProblems(template)?.let { throw ConfigException(it) }
-    return copy(packages = packages + template.expand(prefixes, layout), sliceTemplate = null)
+    if (pattern == SlicePattern.PKG_SLICE) slicesInPackagesProblems(template)?.let { throw ConfigException(it) }
+    return copy(packages = packages + template.expand(prefixes, pattern), sliceTemplate = null)
 }
 
 /**
- * What keeps a template from being laid out layer-first: in that layout a slice is only the packages of
- * its template, one under each layer, so a template must declare a package, and an exported package
- * must be one of them or lie in one.
+ * What keeps a template from being placed as `{pkg}.{slice}`: with that pattern a slice is only the
+ * packages of its template, one under each of them, so a template must declare a package, and an
+ * exported package must be one of them or lie in one.
  */
-private fun layerFirstProblems(template: SliceTemplate): List<ConfigProblem>? {
+private fun slicesInPackagesProblems(template: SliceTemplate): List<ConfigProblem>? {
     val problems = mutableListOf<ConfigProblem>()
     if (template.packages.isEmpty()) {
         problems += ConfigProblem(
             Severity.ERROR,
-            "the slice { } block declares no package, and with sliceLayout layerFirst a slice lies in the packages of its template; declare its layers with pkg(\"...\")",
+            "the slice { } block declares no package, and with slicePattern \"{pkg}.{slice}\" a slice lies in the packages of its template; declare them with pkg(\"...\")",
             template.location,
         )
     }
     template.exported.filter { api -> template.packages.none { it.touches(api) } }.forEach { api ->
         problems += ConfigProblem(
             Severity.ERROR,
-            "exported(\"${api.name}\") names no package of the slice { } block, and with sliceLayout layerFirst a slice has no package of its own to hold it; declare it with pkg(\"${api.name}\")",
+            "exported(\"${api.name}\") names no package of the slice { } block, and with slicePattern \"{pkg}.{slice}\" a slice has no package of its own to hold it; declare it with pkg(\"${api.name}\")",
             template.location,
         )
     }

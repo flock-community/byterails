@@ -181,7 +181,7 @@ object RuleSetValidator {
             // An allow of the root prefix grants everything and describes no dependency, so it draws no edge.
             // Neither does an allow pointing into the package's own subtree, which it may reference anyway;
             // a module or slice root allows one of its packages so that its other packages may use it.
-            // The root of a layer-first slice covers no package, so nothing depends on it.
+            // The root of a slice placed as {pkg}.{slice} covers no package, so nothing depends on it.
             val targets = resolved.effectiveRules(from)
                 .filter { it.rule.kind != RuleKind.DENY && !it.rule.isExported && !it.rule.prefix.isRoot && !from.covers(it.rule.prefix) }
                 .map { it.rule.prefix }

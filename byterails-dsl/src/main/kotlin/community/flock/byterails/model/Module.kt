@@ -7,13 +7,13 @@ data class ModuleRoot(val name: String, val prefix: Prefix)
  * One module as the build configures it: its name, a package relative to the base package, the rule
  * set its own `byterails.kts` built, with the module's default rules already included, or an empty
  * rule set when the module has no file, and the slices configured on the module, which its file's
- * `slice { }` block applies to, laid out as [sliceLayout] says.
+ * `slice { }` block applies to, placed as [slicePattern] says.
  */
 data class ModuleRules(
     val name: String,
     val rules: RuleSet,
     val slices: List<String> = emptyList(),
-    val sliceLayout: SliceLayout = SliceLayout.SLICE_FIRST,
+    val slicePattern: SlicePattern = SlicePattern.SLICE_PKG,
 )
 
 /**
@@ -84,7 +84,7 @@ private fun expand(module: ModuleRules, root: ModuleRoot, roots: List<ModuleRoot
         )
     }
     val sliced = try {
-        raw.withSlices(module.slices, module.sliceLayout)
+        raw.withSlices(module.slices, module.slicePattern)
     } catch (e: ConfigException) {
         // A problem the module file locates speaks for itself; one about the build settings needs the module named.
         throw ConfigException(e.problems.map { if (it.location == null) it.copy(message = "module \"${module.name}\": ${it.message}") else it }, e.phase)

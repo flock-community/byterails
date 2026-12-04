@@ -12,7 +12,7 @@ import community.flock.byterails.model.Prefix
 import community.flock.byterails.model.ResolvedRuleSet
 import community.flock.byterails.model.RuleKind
 import community.flock.byterails.model.RuleSet
-import community.flock.byterails.model.SliceLayout
+import community.flock.byterails.model.SlicePattern
 import community.flock.byterails.model.withBasePackage
 import community.flock.byterails.model.withSlices
 import community.flock.byterails.validation.RuleSetValidator
@@ -224,15 +224,15 @@ class HexagonalSpringTest {
         )
     }
 
-    /** The same layout with the layers on top and the slices inside them: `com.acme.domain.model.orders`. */
-    private val layerFirst = RuleSet(emptyList(), emptyList())
+    /** The same layout with the slice pattern `{pkg}.{slice}`, the slices inside the layers: `com.acme.domain.model.orders`. */
+    private val slicesInLayers = RuleSet(emptyList(), emptyList())
         .withBaseRules(listOf("kotlin"))
         .withDefaultRules(listOf("hexagonalSpring"), sliced = true)
-        .withSlices(listOf("orders", "customers"), SliceLayout.LAYER_FIRST)
+        .withSlices(listOf("orders", "customers"), SlicePattern.PKG_SLICE)
         .withBasePackage("com.acme")
 
     @Test
-    fun `layer-first, every slice lies in each package of the layout`() {
+    fun `slices in the layers, every slice lies in each package of the layout`() {
         val layers = listOf(
             "domain.model", "domain.ports", "domain.services", "application",
             "adapters.inbound", "adapters.inbound.controllers", "adapters.inbound.controllers.error",
@@ -242,14 +242,14 @@ class HexagonalSpringTest {
             listOf("com.acme", "com.acme.config") +
                 listOf("com.acme.orders") + layers.map { "com.acme.$it.orders" } +
                 listOf("com.acme.customers") + layers.map { "com.acme.$it.customers" },
-            layerFirst.packages.map { it.name },
+            slicesInLayers.packages.map { it.name },
         )
-        assertEquals(emptyList(), RuleSetValidator.validate(layerFirst))
+        assertEquals(emptyList(), RuleSetValidator.validate(slicesInLayers))
     }
 
     @Test
-    fun `layer-first, the layout allows and forbids what it does slice-first`() {
-        val checker = Checker(layerFirst)
+    fun `slices in the layers, the layout allows and forbids what it does with the slices on top`() {
+        val checker = Checker(slicesInLayers)
         val getMapping = "org.springframework.web.bind.annotation.GetMapping"
         assertEquals(
             emptyList(),
@@ -277,8 +277,8 @@ class HexagonalSpringTest {
     }
 
     @Test
-    fun `layer-first, a fix in the slice block names the slice's packages as the template does`() {
-        val checker = Checker(layerFirst)
+    fun `slices in the layers, a fix in the slice block names the slice's packages as the template does`() {
+        val checker = Checker(slicesInLayers)
         val inward = checker.checkClass(cls("com.acme.domain.model.orders.Order", "com.acme.application.orders.PlaceOrder")).single()
         assertEquals(ViolationKind.NOT_ALLOWED, inward.kind)
         assertEquals("add pkg(\"domain.model\") { allow(\"application\") } to slice { }", inward.fix)
@@ -294,7 +294,7 @@ class HexagonalSpringTest {
             slice {
                 pkg("domain.model") { allow("com.acme.domain.model.customers") }
             }
-        }.withSlices(listOf("orders", "customers"), SliceLayout.LAYER_FIRST).withBasePackage("com.acme")
+        }.withSlices(listOf("orders", "customers"), SlicePattern.PKG_SLICE).withBasePackage("com.acme")
         assertEquals(emptyList(), Checker(applied).checkClass(cls("com.acme.domain.model.orders.Order", "com.acme.domain.model.customers.Customer")), "the fix, applied, settles it")
     }
 }

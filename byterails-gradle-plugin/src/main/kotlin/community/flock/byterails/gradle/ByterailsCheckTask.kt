@@ -80,10 +80,10 @@ abstract class ByterailsCheckTask : DefaultTask() {
     @get:Input
     abstract val slices: ListProperty<String>
 
-    /** Where the slices lie, `sliceFirst` or `layerFirst`; absent for the default. */
+    /** Where the packages of the slices lie, `{slice}.{pkg}` or `{pkg}.{slice}`; absent for the default. */
     @get:Input
     @get:Optional
-    abstract val sliceLayout: Property<String>
+    abstract val slicePattern: Property<String>
 
     @get:Input
     abstract val defaultRules: ListProperty<String>
@@ -149,7 +149,7 @@ abstract class ByterailsCheckTask : DefaultTask() {
         }
         val violations = try {
             ToolRunner.run(
-                toolClasspath.files, rules, dirs, report, cache, base, slices.get(), sliceLayout.orNull, defaultRules.get(), baseRules.get(),
+                toolClasspath.files, rules, dirs, report, cache, base, slices.get(), slicePattern.orNull, defaultRules.get(), baseRules.get(),
                 rootDir.get().asFile, currentModule, moduleSpecs, showDetail, sourceDirs.files.toList(),
                 { line -> lines += false to line },
                 { line -> lines += true to line },

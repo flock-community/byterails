@@ -13,7 +13,7 @@ import community.flock.byterails.model.Rule
 import community.flock.byterails.model.RuleKind
 import community.flock.byterails.model.RuleSet
 import community.flock.byterails.model.Severity
-import community.flock.byterails.model.SliceLayout
+import community.flock.byterails.model.SlicePattern
 import community.flock.byterails.rules.DefaultRuleSet
 import community.flock.byterails.rules.PredefinedRuleSet
 
@@ -274,9 +274,9 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
     /**
      * The package of [target] as an allow names it in the block the fix for [declaration] goes into. In
      * `slice { }` a package of the same slice is named as the template names it, so the allow means that
-     * package in every slice. Any other package is named as at the top of the file, except in a layer-first
-     * layout, where it is written out in full: a name relative to the base package, such as `domain.orders`,
-     * would be read relative to the slice there.
+     * package in every slice. Any other package is named as at the top of the file, except with the slice
+     * pattern `{pkg}.{slice}`, where it is written out in full: a name relative to the base package, such
+     * as `domain.orders`, would be read relative to the slice there.
      */
     private fun writtenAllow(target: ClassName, declaration: PackageDeclaration): String {
         val slice = sliceOfTemplatePackage(declaration) ?: return writtenAllow(target)
@@ -287,7 +287,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             val inTemplate = Prefix.concat(template, Prefix.parse(target.packageName).drop(used.prefix.depth))
             if (!inTemplate.isRoot) return inTemplate.name
         }
-        return if (declaration.slice?.layout == SliceLayout.LAYER_FIRST) Messages.targetPackage(target) else writtenAllow(target)
+        return if (declaration.slice?.pattern == SlicePattern.PKG_SLICE) Messages.targetPackage(target) else writtenAllow(target)
     }
 
     /** A rule prefix as the rules file writes it, by the rule of [writtenAllow]. */
@@ -315,8 +315,8 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
 
     /**
      * A declaration as the rules file writes it: a `pkg` relative to the base package, or as the template
-     * names it for a package of the slice template that a rule set declared, which is the same in either
-     * slice layout; any other as a message names it.
+     * names it for a package of the slice template that a rule set declared, which is the same for either
+     * slice pattern; any other as a message names it.
      */
     private fun written(declaration: PackageDeclaration, ref: DeclarationRef): String {
         val template = sliceOfTemplatePackage(declaration)?.let { declaration.slice?.template }

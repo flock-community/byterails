@@ -223,7 +223,7 @@ class ByterailsPluginFunctionalTest {
     }
 
     @Test
-    fun `sliceLayout layerFirst puts the slices inside the layers, with the same slice block`() {
+    fun `slicePattern puts the slices inside the layers, with the same slice block`() {
         val dir = project(
             """
             byterails {
@@ -250,10 +250,10 @@ class ByterailsPluginFunctionalTest {
                     com.acme.domain.sales.Sale notAllowed;
                 }
             """,
-            extra = "basePackage.set(\"com.acme\")\n    slices.set(listOf(\"sales\", \"billing\"))\n    sliceLayout.set(\"layerFirst\")",
+            extra = "basePackage.set(\"com.acme\")\n    slices.set(listOf(\"sales\", \"billing\"))\n    slicePattern.set(\"{pkg}.{slice}\")",
         )
         val result = runner(dir, "-Pbyterails.verbose=true").buildAndFail()
-        assertTrue(result.output.contains("byterails: build    base package com.acme; slices sales, billing, layerFirst"), result.output)
+        assertTrue(result.output.contains("byterails: build    base package com.acme; slices sales, billing; slice pattern {pkg}.{slice}"), result.output)
         assertTrue(result.output.contains("byterails: slice com.acme.billing: 1 violation in 1 package"), result.output)
         assertTrue(result.output.contains("  NOT ALLOWED  uses com.acme.domain.sales, which no rule allows"), result.output)
         assertTrue(result.output.contains("Invoice.java:4  com.acme.domain.sales.Sale written out in full"), result.output)
@@ -262,9 +262,9 @@ class ByterailsPluginFunctionalTest {
         assertTrue(result.output.contains("fix      add allow(\"domain.sales\") to pkg(\"domain.billing\")"), result.output)
         assertTrue(result.output.contains("byterails: 1 violation in 1 group, 3 classes, 3 packages"), result.output)
 
-        val wrong = project(rules, domain, extra = "sliceLayout.set(\"layer-first\")")
+        val wrong = project(rules, domain, extra = "slicePattern.set(\"{layer}.{slice}\")")
         val refused = runner(wrong).buildAndFail()
-        assertTrue(refused.output.contains("the slice layout \"layer-first\" is not known; it is sliceFirst or layerFirst; did you mean \"layerFirst\"?"), refused.output)
+        assertTrue(refused.output.contains("the slice pattern \"{layer}.{slice}\" is not known; it is \"{slice}.{pkg}\" or \"{pkg}.{slice}\"; did you mean \"{pkg}.{slice}\"?"), refused.output)
     }
 
     @Test
@@ -281,7 +281,7 @@ class ByterailsPluginFunctionalTest {
             byterails {
                 toolClasspath.setFrom(files($files))
                 basePackage.set("com.acme")
-                sliceLayout.set("layerFirst")
+                slicePattern.set("{pkg}.{slice}")
             }
             """.trimIndent(),
         )
@@ -324,10 +324,10 @@ class ByterailsPluginFunctionalTest {
         assertTrue(output.contains("  NOT ALLOWED  uses com.acme.orders.domain.eu, which no rule allows"), output)
         assertTrue(output.contains("byterails: 1 violation in 1 group, 3 classes, 3 packages"), output)
 
-        // Slice-first there are no slices where the classes lie, so the module root, which covers the module, holds them all.
-        File(orders, "build.gradle.kts").appendText("\nbyterails { sliceLayout.set(\"sliceFirst\") }\n")
-        val sliceFirst = runner(dir).build()
-        assertEquals(TaskOutcome.SUCCESS, sliceFirst.task(":orders:byterailsCheck")?.outcome, "the module's own setting wins: " + sliceFirst.output)
+        // With {slice}.{pkg} there are no slices where the classes lie, so the module root, which covers the module, holds them all.
+        File(orders, "build.gradle.kts").appendText("\nbyterails { slicePattern.set(\"{slice}.{pkg}\") }\n")
+        val slicesOnTop = runner(dir).build()
+        assertEquals(TaskOutcome.SUCCESS, slicesOnTop.task(":orders:byterailsCheck")?.outcome, "the module's own setting wins: " + slicesOnTop.output)
     }
 
     @Test

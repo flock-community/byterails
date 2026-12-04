@@ -10,7 +10,7 @@ import java.io.Serializable
 
 /**
  * One module of the build as the check task sees it: the module's name, its rules file when it has
- * one, and the slices with their layout, base rules and default rules configured on its project. The rules
+ * one, and the slices with their pattern, base rules and default rules configured on its project. The rules
  * file is a task input, so a change in any module's file re-runs every module's check.
  */
 class ModuleSpec(
@@ -19,7 +19,7 @@ class ModuleSpec(
     @get:Input val slices: List<String>,
     @get:Input val defaultRules: List<String>,
     @get:Input val baseRules: List<String> = emptyList(),
-    @get:Input @get:Optional val sliceLayout: String? = null,
+    @get:Input @get:Optional val slicePattern: String? = null,
 ) : Serializable {
 
     /** The module as JDK types, for the runner behind the class loader boundary. */
@@ -29,7 +29,7 @@ class ModuleSpec(
         put("slices", java.util.ArrayList(slices))
         put("defaultRules", java.util.ArrayList(defaultRules))
         put("baseRules", java.util.ArrayList(baseRules))
-        put("sliceLayout", sliceLayout)
+        put("slicePattern", slicePattern)
     }
 
     override fun toString(): String = "module $name"

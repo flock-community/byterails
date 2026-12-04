@@ -7,7 +7,7 @@ import kotlin.system.exitProcess
 
 /**
  * `java -cp ... community.flock.byterails.cli.Main --rules byterails.kts --classes build/classes/kotlin/main [--classes ...] [--sources src/main/kotlin]
- * [--base-package com.acme] [--slices orders,customers] [--slice-layout layerFirst] [--base-rules kotlin] [--default-rules hexagonal] [--report build/byterails.json] [--cache build/byterails-cache]
+ * [--base-package com.acme] [--slices orders,customers] [--slice-pattern '{pkg}.{slice}'] [--base-rules kotlin] [--default-rules hexagonal] [--report build/byterails.json] [--cache build/byterails-cache]
  * [--report-only] [--verbose]`
  *
  * Exit status: 0 clean, 1 violations, 2 when the check could not run: a configuration or usage error, or an internal error.
@@ -25,7 +25,7 @@ object Main {
         val sources = mutableListOf<File>()
         var basePackage: String? = null
         var slices: List<String>? = null
-        var sliceLayout: String? = null
+        var slicePattern: String? = null
         var baseRules: List<String>? = null
         var defaultRules: List<String>? = null
         var reportOnly = false
@@ -40,7 +40,7 @@ object Main {
                 "--cache" -> cache = File(args.getOrNull(++i) ?: usage("--cache needs a directory"))
                 "--base-package" -> basePackage = args.getOrNull(++i) ?: usage("--base-package needs a package")
                 "--slices" -> slices = (args.getOrNull(++i) ?: usage("--slices needs a comma-separated list")).split(',')
-                "--slice-layout" -> sliceLayout = args.getOrNull(++i) ?: usage("--slice-layout needs sliceFirst or layerFirst")
+                "--slice-pattern" -> slicePattern = args.getOrNull(++i) ?: usage("--slice-pattern needs {slice}.{pkg} or {pkg}.{slice}")
                 "--base-rules" -> baseRules = (args.getOrNull(++i) ?: usage("--base-rules needs a comma-separated list")).split(',')
                 "--default-rules" -> defaultRules = (args.getOrNull(++i) ?: usage("--default-rules needs a comma-separated list")).split(',')
                 "--report-only" -> reportOnly = true
@@ -57,7 +57,7 @@ object Main {
         options[ByterailsRunner.VERBOSE] = verbose
         options[ByterailsRunner.SOURCE_DIRS] = java.util.ArrayList(sources)
         options[ByterailsRunner.BASE_RULES] = baseRules?.let { java.util.ArrayList(it) }
-        options[ByterailsRunner.SLICE_LAYOUT] = sliceLayout
+        options[ByterailsRunner.SLICE_PATTERN] = slicePattern
         val count = try {
             ByterailsRunner.run(rules, classes, report, cache, basePackage, slices, defaultRules, null, null, null, options, { println(it) }) { line ->
                 if (verbose) println(line)
@@ -78,7 +78,7 @@ object Main {
     private fun usage(problem: String?): Nothing {
         if (problem != null) System.err.println("byterails: $problem")
         System.err.println(
-            "usage: byterails --rules byterails.kts --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--slice-layout <sliceFirst|layerFirst>] [--base-rules <a,b>] [--default-rules <a,b>] " +
+            "usage: byterails --rules byterails.kts --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--slice-pattern <{slice}.{pkg}|{pkg}.{slice}>] [--base-rules <a,b>] [--default-rules <a,b>] " +
                 "[--report <file>] [--cache <dir>] [--report-only] [--verbose]",
         )
         exitProcess(2)

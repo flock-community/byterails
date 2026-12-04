@@ -67,13 +67,14 @@ public class CheckMojo extends AbstractMojo {
     private List<String> slices;
 
     /**
-     * Where the slices lie. {@code sliceFirst}, the default: a slice is a package under the base package
-     * and its layers lie in it, {@code com.acme.orders.domain}. {@code layerFirst}: the layers are the
-     * packages under the base package and every slice lies in each of them, {@code com.acme.domain.orders}.
-     * The rules file's {@code slice { }} block reads the same in both. On a module, it lays out the module's slices.
+     * Where the packages of the slices lie. {@code {slice}.{pkg}}, the default: a slice is a package under
+     * the base package and the packages of the {@code slice { }} block lie in it, {@code com.acme.orders.domain}.
+     * {@code {pkg}.{slice}}: the packages of the block lie under the base package and every slice lies in each
+     * of them, {@code com.acme.domain.orders}. The rules file's {@code slice { }} block reads the same in both.
+     * On a module, it places the module's slices.
      */
-    @Parameter(property = "byterails.sliceLayout")
-    private String sliceLayout;
+    @Parameter(property = "byterails.slicePattern")
+    private String slicePattern;
 
     /**
      * Base rule sets, by id: what a language gives every class. {@code java} allows the Java standard
@@ -172,7 +173,7 @@ public class CheckMojo extends AbstractMojo {
         File rules = rulesFile.isFile() ? rulesFile : null;
         // On a module, its own slices, base rules and default rules apply under the module; the root file gets the root project's.
         List<String> rootSlices = slices;
-        String rootSliceLayout = sliceLayout;
+        String rootSlicePattern = slicePattern;
         List<String> rootDefaultRules = defaultRules;
         List<String> rootBaseRules = baseRules;
         if (currentModule != null) {
@@ -180,7 +181,7 @@ public class CheckMojo extends AbstractMojo {
             boolean rootIsThisModule = root == project || sameFile(root.getBasedir(), project.getBasedir());
             Xpp3Dom rootConfiguration = rootIsThisModule ? null : configurationOf(root);
             rootSlices = list(rootConfiguration, "slices");
-            rootSliceLayout = value(rootConfiguration, "sliceLayout");
+            rootSlicePattern = value(rootConfiguration, "slicePattern");
             rootDefaultRules = list(rootConfiguration, "defaultRules");
             rootBaseRules = list(rootConfiguration, "baseRules");
         }
@@ -196,7 +197,7 @@ public class CheckMojo extends AbstractMojo {
             options.put(ByterailsRunner.VERBOSE, verbose);
             options.put(ByterailsRunner.SOURCE_DIRS, sourceDirs());
             options.put(ByterailsRunner.BASE_RULES, rootBaseRules == null ? List.of() : new ArrayList<>(rootBaseRules));
-            options.put(ByterailsRunner.SLICE_LAYOUT, rootSliceLayout);
+            options.put(ByterailsRunner.SLICE_PATTERN, rootSlicePattern);
             violations = ByterailsRunner.run(
                     rules, List.of(classesDirectory), reportFile, scriptCacheDir, basePackage, rootSlices, rootDefaultRules,
                     multiModuleProjectDirectory, currentModule, modules, options,
@@ -272,7 +273,7 @@ public class CheckMojo extends AbstractMojo {
         for (MavenProject candidate : reactor()) {
             if (candidate == project || sameFile(candidate.getBasedir(), project.getBasedir())) {
                 if (currentModule != null && !currentSeen) {
-                    result.add(module(currentModule, moduleRulesFile, slices, sliceLayout, defaultRules, baseRules));
+                    result.add(module(currentModule, moduleRulesFile, slices, slicePattern, defaultRules, baseRules));
                     currentSeen = true;
                 }
                 continue;
@@ -282,24 +283,24 @@ public class CheckMojo extends AbstractMojo {
             if (name == null || name.trim().isEmpty()) continue;
             String file = value(configuration, "moduleRulesFile");
             File rules = file == null ? new File(candidate.getBasedir(), "byterails.kts") : new File(file);
-            result.add(module(name.trim(), rules, list(configuration, "slices"), value(configuration, "sliceLayout"),
+            result.add(module(name.trim(), rules, list(configuration, "slices"), value(configuration, "slicePattern"),
                     list(configuration, "defaultRules"), list(configuration, "baseRules")));
         }
         if (currentModule != null && !currentSeen) {
-            result.add(module(currentModule, moduleRulesFile, slices, sliceLayout, defaultRules, baseRules));
+            result.add(module(currentModule, moduleRulesFile, slices, slicePattern, defaultRules, baseRules));
         }
         return result;
     }
 
     private static Map<String, Object> module(
-            String name, File rulesFile, List<String> slices, String sliceLayout, List<String> defaultRules, List<String> baseRules) {
+            String name, File rulesFile, List<String> slices, String slicePattern, List<String> defaultRules, List<String> baseRules) {
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("name", name);
         spec.put("rulesFile", rulesFile != null && rulesFile.isFile() ? rulesFile : null);
         spec.put("slices", slices == null ? List.of() : new ArrayList<>(slices));
         spec.put("defaultRules", defaultRules == null ? List.of() : new ArrayList<>(defaultRules));
         spec.put("baseRules", baseRules == null ? List.of() : new ArrayList<>(baseRules));
-        spec.put(ByterailsRunner.SLICE_LAYOUT, sliceLayout);
+        spec.put(ByterailsRunner.SLICE_PATTERN, slicePattern);
         return spec;
     }
 
