@@ -22,7 +22,8 @@ import community.flock.byterails.rules.PredefinedRuleSet
  * For every reference from a class in package P to a type T the order is: T inside P's own
  * declaration, T exclusive to another package, a deny in P's effective rules, an allow in P's
  * effective rules, otherwise not allowed. Every place a class refers to T is one occurrence of the
- * same violation.
+ * same violation. [check] then places every violation in the source and folds them per import, see
+ * [SourceLocator].
  */
 class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigProblem> = emptyList()) {
 
@@ -31,14 +32,17 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
     private val currentModule = ruleSet.modules.firstOrNull { it.name == ruleSet.module }
 
     fun check(classes: Sequence<AnalyzedClass>): CheckResult {
-        val violations = mutableListOf<Violation>()
+        val found = mutableListOf<Violation>()
+        val firstLines = HashMap<ClassName, Int>()
         var classCount = 0
         val packages = HashSet<String>()
         for (cls in classes) {
             classCount++
             packages += cls.name.packageName
-            violations += checkClass(cls)
+            cls.firstLine?.let { firstLines[cls.name] = it }
+            found += checkClass(cls)
         }
+        val violations = SourceLocator().locate(found, firstLines)
         val packageRules = violations.map { it.className.packageName }.distinct().sorted()
             .mapNotNull { packageName -> resolved.declarationFor(packageName)?.let { packageName to packageRules(it) } }
             .toMap()
@@ -91,22 +95,22 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
     /**
      * The warning that stands in for the uses of the Java and Kotlin standard libraries that no rule
      * allows, when there are so many that the cause is the build and not the code: at least
-     * [UNLISTED_THRESHOLD] of them, in at least half of the classes that have rules. Null when they are
-     * few enough to be read, and are then listed like any other violation.
+     * [UNLISTED_THRESHOLD] of them, in at least half of the source files that have rules. Null when they
+     * are few enough to be read, and are then listed like any other violation.
      */
     private fun missingBaseRules(violations: List<Violation>): ConfigProblem? {
         val uses = violations.filter(::isStandardLibraryUse)
         if (uses.size < UNLISTED_THRESHOLD) return null
-        val classes = uses.map { it.className }.distinct().size
+        val files = uses.map(SourceLocator::fileOf).distinct().size
         val checked = violations.filter { it.kind != ViolationKind.UNDECLARED_PACKAGE && it.kind != ViolationKind.WRONG_MODULE }
-            .map { it.className }.distinct().size
-        if (classes * 2 < checked) return null
+            .map(SourceLocator::fileOf).distinct().size
+        if (files * 2 < checked) return null
         val kotlin = uses.any { use -> KOTLIN.any { it.covers(use.target!!) } }
         val id = if (kotlin) "kotlin" else "java"
         val library = if (kotlin) "the Kotlin and Java standard libraries" else "the Java standard library"
         return ConfigProblem(
             Severity.WARNING,
-            "${uses.size} violations in $classes ${if (classes == 1) "class" else "classes"} are not listed: they use $library, which no rule allows. " +
+            "${uses.size} violations in $files ${if (files == 1) "file" else "files"} are not listed: they use $library, which no rule allows. " +
                 "Apply the $id base rules, baseRules \"$id\" in the build or $id() in the rules file, or allow the packages in the root block; " +
                 "the JSON report and the verbose output list every one",
             null,
@@ -117,6 +121,10 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
     private fun packageRules(declaration: PackageDeclaration) =
         PackageRules(declarationRef(declaration), resolved.effectiveRules(declaration).map { ruleRef(it.rule, it.origin) })
 
+    /**
+     * The violations of one class, one per referenced type it may not use, with every place it refers to
+     * the type; and the violation of the class as a whole, if any. They are not yet placed in the source.
+     */
     fun checkClass(cls: AnalyzedClass): List<Violation> {
         wrongModule(cls)?.let { return listOf(it) }
         val declaration = resolved.declarationFor(cls.name.packageName)
@@ -132,7 +140,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             val target = reference.target
             val decision = if (target in decisions) decisions[target] else evaluate(declaration, rules, target).also { decisions[target] = it }
             if (decision == null) continue
-            occurrences.getOrPut(target) { mutableListOf() } += Occurrence(reference.site, reference.line, MemberNames.member(cls, reference.site))
+            occurrences.getOrPut(target) { mutableListOf() } += Occurrence(reference.site, reference.line, MemberNames.member(cls, reference.site), cls.name, target)
         }
         for ((target, decision) in decisions) {
             if (decision != null) violations += violation(cls, owner, declaration, target, decision, occurrences.getValue(target))
@@ -331,9 +339,12 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             Prefix.parse("java.lang") to "every class references java.lang; allow(\"java.lang\") in the root block",
         )
 
+        /** By package, then in the order a reader meets them: source file by source file, line by line. */
         val ORDER: Comparator<Violation> = compareBy<Violation> { it.className.packageName }
-            .thenBy { it.className.name }
+            .thenBy { it.sourceFile ?: "" }
+            .thenBy { it.source?.line ?: Int.MAX_VALUE }
             .thenBy { it.kind.ordinal }
+            .thenBy { it.className.name }
             .thenBy { it.target?.name ?: "" }
     }
 }

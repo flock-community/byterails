@@ -25,7 +25,7 @@ internal object ToolRunner {
     /**
      * @param out the lines every run prints, and any note about the tool itself.
      * @param detail the verbose lines, when the core on the classpath produces them.
-     * @param sourceDirs the source directories of the classes, so a violation names its source file by full path.
+     * @param sourceDirs the source directories of the classes, so a violation names its source file by full path and stands at its import.
      * @param verbose whether [detail] reaches the developer, so an older core can say that it does not produce them.
      */
     fun run(

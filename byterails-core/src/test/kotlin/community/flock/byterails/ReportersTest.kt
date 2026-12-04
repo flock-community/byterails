@@ -6,6 +6,8 @@ import community.flock.byterails.check.DeclarationRef
 import community.flock.byterails.check.Occurrence
 import community.flock.byterails.check.PackageRules
 import community.flock.byterails.check.RuleRef
+import community.flock.byterails.check.SourceForm
+import community.flock.byterails.check.SourceRef
 import community.flock.byterails.check.Violation
 import community.flock.byterails.check.ViolationGroup
 import community.flock.byterails.check.ViolationKind
@@ -24,12 +26,24 @@ class ReportersTest {
 
     private val domain = DeclarationRef("com.acme.domain", "pkg(\"com.acme.domain\")", SourceLocation("byterails.kts", 12), flat = false, isolated = false, ruleSet = null)
 
+    private val order = ClassName.fromDotted("com.acme.domain.Order")
+    private val orderService = ClassName.fromDotted("com.acme.domain.OrderService")
+    private val shipping = ClassName.fromDotted("com.acme.domain.Shipping")
+    private val shippingLambda = ClassName.fromDotted("com.acme.domain.Shipping\$send\$1")
+    private val entityManager = ClassName.fromDotted("jakarta.persistence.EntityManager")
+    private val restTemplate = ClassName.fromDotted("org.springframework.web.client.RestTemplate")
+    private val restClient = ClassName.fromDotted("org.springframework.web.client.RestClient")
+    private val restOperations = ClassName.fromDotted("org.springframework.web.client.RestOperations")
+    private val invokeSuspend = Site.Method("invokeSuspend", "(Ljava/lang/Object;)Ljava/lang/Object;")
+
+    private fun import(line: Int, name: String) = SourceRef(line, SourceForm.IMPORT, "import $name")
+
     private val denied = Violation(
         ViolationKind.DENIED,
-        ClassName.fromDotted("com.acme.domain.Order"),
-        ClassName.fromDotted("jakarta.persistence.EntityManager"),
+        order,
+        entityManager,
         RuleRef("deny(\"jakarta.persistence\")", "com.acme.domain", SourceLocation("byterails.kts", 14), "pkg(\"com.acme.domain\")"),
-        listOf(Occurrence(Site.Field("entityManager"), null, "entityManager")),
+        listOf(Occurrence(Site.Field("entityManager"), null, "entityManager", order, entityManager)),
         emptyList(),
         domain,
         null,
@@ -38,18 +52,19 @@ class ReportersTest {
         "com.acme.domain uses jakarta.persistence, which deny(\"jakarta.persistence\") forbids",
         "lift the deny",
         clause = "uses jakarta.persistence, which deny(\"jakarta.persistence\") forbids",
+        source = import(5, "jakarta.persistence.EntityManager"),
     )
 
     private val notAllowed = Violation(
         ViolationKind.NOT_ALLOWED,
-        ClassName.fromDotted("com.acme.domain.OrderService"),
-        ClassName.fromDotted("org.springframework.web.client.RestTemplate"),
+        orderService,
+        restTemplate,
         null,
         listOf(
-            Occurrence(Site.Method("place", "(Lcom/acme/domain/Order;)V"), 42, "place"),
-            Occurrence(Site.Method("place", "(Lcom/acme/domain/Order;)V"), 44, "place"),
-            Occurrence(Site.Method("getClient", "()Lorg/springframework/web/client/RestTemplate;"), null, null),
-            Occurrence(Site.Field("client"), null, "client"),
+            Occurrence(Site.Method("place", "(Lcom/acme/domain/Order;)V"), 42, "place", orderService, restTemplate),
+            Occurrence(Site.Method("place", "(Lcom/acme/domain/Order;)V"), 44, "place", orderService, restTemplate),
+            Occurrence(Site.Method("getClient", "()Lorg/springframework/web/client/RestTemplate;"), null, null, orderService, restTemplate),
+            Occurrence(Site.Field("client"), null, "client", orderService, restTemplate),
         ),
         listOf("com.acme.domain", "java.lang", "java.time", "java.util", "kotlin"),
         domain,
@@ -59,24 +74,33 @@ class ReportersTest {
         "com.acme.domain uses org.springframework.web.client, which no rule allows",
         "add allow(\"org.springframework.web.client\") to pkg(\"com.acme.domain\")",
         clause = "uses org.springframework.web.client, which no rule allows",
+        source = import(7, "org.springframework.web.client.RestTemplate"),
     )
 
+    /** One import that Shipping and a suspend lambda written in Shipping.send both use: one violation. */
     private val notAllowedAgain = notAllowed.copy(
-        className = ClassName.fromDotted("com.acme.domain.Shipping"),
-        occurrences = listOf(Occurrence(Site.Field("client"), null, "client")),
-        target = ClassName.fromDotted("org.springframework.web.client.RestClient"),
+        className = shipping,
+        occurrences = listOf(
+            Occurrence(Site.Field("client"), null, "client", shipping, restClient),
+            Occurrence(invokeSuspend, 61, "send", shippingLambda, restClient),
+        ),
+        target = restClient,
         sourceFile = "Shipping.kt",
         message = "com.acme.domain.Shipping uses org.springframework.web.client.RestClient, which no rule allows",
+        source = import(4, "org.springframework.web.client.RestClient"),
     )
 
-    /** A suspend lambda written in Shipping.send: reported under Shipping, in the member send. */
-    private val lambda = notAllowedAgain.copy(
-        className = ClassName.fromDotted("com.acme.domain.Shipping\$send\$1"),
-        owner = ClassName.fromDotted("com.acme.domain.Shipping"),
-        occurrences = listOf(Occurrence(Site.Method("invokeSuspend", "(Ljava/lang/Object;)Ljava/lang/Object;"), 61, "send")),
+    /** The suspend lambda writes a type out in full: reported under Shipping, at that line. */
+    private val qualified = notAllowedAgain.copy(
+        className = shippingLambda,
+        owner = shipping,
+        target = restOperations,
+        occurrences = listOf(Occurrence(invokeSuspend, 61, "send", shippingLambda, restOperations)),
+        message = "com.acme.domain.Shipping\$send\$1 uses org.springframework.web.client.RestOperations, which no rule allows",
+        source = SourceRef(61, SourceForm.QUALIFIED, "org.springframework.web.client.RestOperations"),
     )
 
-    private val result = CheckResult(listOf(denied, notAllowed, notAllowedAgain, lambda), 1204, 17, emptyList())
+    private val result = CheckResult(listOf(denied, notAllowed, notAllowedAgain, qualified), 1204, 17, emptyList())
 
     @Test
     fun `console output follows the documented shape`() {
@@ -87,16 +111,32 @@ class ReportersTest {
                 "  may use  com.acme.domain, java.lang, java.time, java.util, kotlin",
                 "  NOT ALLOWED  uses org.springframework.web.client, which no rule allows",
                 "    fix      add allow(\"org.springframework.web.client\") to pkg(\"com.acme.domain\")",
-                "    OrderService.kt:42,44  OrderService uses RestTemplate in place, client (+1 generated member)",
-                "    Shipping.kt:61         Shipping uses RestClient in send, client",
+                "    OrderService.kt:7  import org.springframework.web.client.RestTemplate",
+                "    Shipping.kt:4      import org.springframework.web.client.RestClient",
+                "    Shipping.kt:61     org.springframework.web.client.RestOperations written out in full",
                 "  DENIED       uses jakarta.persistence, which deny(\"jakarta.persistence\") forbids",
                 "    rule     deny(\"jakarta.persistence\") in pkg(\"com.acme.domain\") at byterails.kts:14",
                 "    fix      lift the deny",
-                "    Order.kt  Order uses EntityManager in entityManager",
+                "    Order.kt:5  import jakarta.persistence.EntityManager",
                 "",
                 "byterails: 4 violations in 2 groups, 1,204 classes, 17 packages",
             ),
             ConsoleReporter.render(result),
+        )
+    }
+
+    @Test
+    fun `a type the source does not name is placed at its first use, and so is every type of a source that was not read`() {
+        val inferred = notAllowed.copy(source = SourceRef(42, SourceForm.USE, restTemplate.name))
+        val unread = notAllowedAgain.copy(source = SourceRef(61, SourceForm.CLASS_FILE, restClient.name))
+        val unplaced = qualified.copy(sourceFile = null, source = SourceRef(null, SourceForm.CLASS_FILE, restOperations.name))
+        assertEquals(
+            listOf(
+                "  (no source file)    Shipping uses org.springframework.web.client.RestOperations",
+                "  OrderService.kt:42  OrderService uses org.springframework.web.client.RestTemplate without an import",
+                "  Shipping.kt:61      Shipping uses org.springframework.web.client.RestClient",
+            ),
+            ConsoleReporter.render(ViolationGroup.of(listOf(inferred, unread, unplaced)).single()).takeLast(3),
         )
     }
 
@@ -112,14 +152,14 @@ class ReportersTest {
             notAllowed.copy(
                 className = ClassName.fromDotted("com.acme.domain.Service$i"),
                 sourceFile = "Service$i.kt",
-                occurrences = listOf(Occurrence(Site.Method("place", "(Lcom/acme/domain/Order;)V"), i, "place")),
+                source = import(i, "org.springframework.web.client.RestTemplate"),
             )
         }
         val lines = ConsoleReporter.render(CheckResult(many, 30, 1, emptyList()), "-Pbyterails.verbose=true")
         assertEquals("byterails: package com.acme.domain: 23 violations", lines[0])
         assertEquals("  NOT ALLOWED  uses org.springframework.web.client, which no rule allows", lines[3])
-        assertEquals("    Service1.kt:1    Service1 uses RestTemplate in place", lines[5])
-        assertEquals("    Service18.kt:18  Service18 uses RestTemplate in place", lines[14], "rows are ordered by source file")
+        assertEquals("    Service1.kt:1    import org.springframework.web.client.RestTemplate", lines[5])
+        assertEquals("    Service18.kt:18  import org.springframework.web.client.RestTemplate", lines[14], "rows are ordered by source file")
         assertEquals("    ... and 13 more; -Pbyterails.verbose=true prints them all", lines[15])
         assertEquals("", lines[16])
         assertEquals("byterails: 23 violations in 1 group, 30 classes, 1 package", lines[17])
@@ -134,7 +174,11 @@ class ReportersTest {
             rule = RuleRef("deny(\"jakarta\")", null, SourceLocation("byterails.kts", 3)),
             headline = "com.acme.domain uses jakarta.persistence, which deny(\"jakarta\") forbids",
         )
-        val otherTarget = denied.copy(target = ClassName.fromDotted("jakarta.validation.Valid"), headline = "com.acme.domain uses jakarta.validation, which deny(\"jakarta.persistence\") forbids")
+        val otherTarget = denied.copy(
+            target = ClassName.fromDotted("jakarta.validation.Valid"),
+            headline = "com.acme.domain uses jakarta.validation, which deny(\"jakarta.persistence\") forbids",
+            source = import(6, "jakarta.validation.Valid"),
+        )
         val groups = ViolationGroup.of(listOf(denied, otherRule, otherTarget))
         assertEquals(
             listOf("jakarta.persistence" to "deny(\"jakarta\")", "jakarta.persistence" to "deny(\"jakarta.persistence\")", "jakarta.validation" to "deny(\"jakarta.persistence\")"),
@@ -149,15 +193,17 @@ class ReportersTest {
         "com.acme.stray.One lies in package com.acme.stray, which is not declared; pkg(\"com.acme\") at byterails.kts:5 is flat and covers no sub-packages",
         "package com.acme.stray is not declared; pkg(\"com.acme\") at byterails.kts:5 is flat and covers no sub-packages",
         "declare it with pkg(\"com.acme.stray\") in byterails.kts, or move its classes into a declared package",
+        source = SourceRef(1, SourceForm.PACKAGE, "com.acme.stray"),
     )
 
     private val misnamed = Violation(
-        ViolationKind.NAMING, ClassName.fromDotted("com.acme.domain.Order"), null,
+        ViolationKind.NAMING, order, null,
         RuleRef("naming { endsWith(\"UseCase\") }", "com.acme.domain", SourceLocation("byterails.kts", 9), "pkg(\"com.acme.domain\")"), emptyList(), emptyList(), null, null, "Order.kt",
         "com.acme.domain.Order must end with \"UseCase\"",
         "classes in com.acme.domain must end with \"UseCase\"",
         "rename the classes, or move them out of com.acme.domain",
         clause = "classes must end with \"UseCase\"",
+        source = SourceRef(9, SourceForm.CLASS, "com.acme.domain.Order"),
     )
 
     @Test
@@ -168,13 +214,13 @@ class ReportersTest {
             listOf(
                 "byterails: UNDECLARED   package com.acme.stray is not declared; pkg(\"com.acme\") at byterails.kts:5 is flat and covers no sub-packages",
                 "  fix      declare it with pkg(\"com.acme.stray\") in byterails.kts, or move its classes into a declared package",
-                "  com.acme.stray  2 classes  One.kt, Two.kt",
+                "  com.acme.stray  2 classes  One.kt:1, Two.kt:1",
                 "",
                 "byterails: package com.acme.domain: 1 violation",
                 "  NAMING       classes must end with \"UseCase\"",
                 "    rule     naming { endsWith(\"UseCase\") } in pkg(\"com.acme.domain\") at byterails.kts:9",
                 "    fix      rename the classes, or move them out of com.acme.domain",
-                "    Order.kt  Order",
+                "    Order.kt:9  Order",
                 "",
                 "byterails: 3 violations in 2 groups, 3 classes, 2 packages",
             ),
@@ -194,8 +240,8 @@ class ReportersTest {
         val lines = ConsoleReporter.render(CheckResult(packages, 23, 23, emptyList()))
         assertEquals("byterails: UNDECLARED   23 packages are not declared", lines[0])
         assertEquals("  fix      declare each with pkg(\"...\") in byterails.kts, or move its classes into a declared package; only declared packages may exist", lines[1])
-        assertEquals("  com.acme.p01  1 class  Thing.kt   under flat pkg(\"com.acme\") at byterails.kts:5, which covers no sub-packages", lines[2])
-        assertEquals("  com.acme.p20  1 class  Thing.kt", lines[21])
+        assertEquals("  com.acme.p01  1 class  Thing.kt:1   under flat pkg(\"com.acme\") at byterails.kts:5, which covers no sub-packages", lines[2])
+        assertEquals("  com.acme.p20  1 class  Thing.kt:1", lines[21])
         assertEquals("  ... and 3 more packages; --verbose lists every package and class", lines[22])
         assertEquals("byterails: 23 violations in 1 group, 23 classes, 23 packages", lines.last())
     }
@@ -209,7 +255,8 @@ class ReportersTest {
             fix = "add pkg(\"domain\") { allow(\"org.springframework.web.client\") } to the rules file",
         )
         val warning = ConfigProblem(Severity.WARNING, "packages depend on each other in a cycle: a -> b -> a", SourceLocation("byterails.kts", 7))
-        val lines = ConsoleReporter.render(CheckResult(listOf(fromSet, fromSet.copy(target = ClassName.fromDotted("org.springframework.web.client.RestClient"))), 2, 1, listOf(warning)))
+        val other = fromSet.copy(target = restClient, source = import(8, "org.springframework.web.client.RestClient"))
+        val lines = ConsoleReporter.render(CheckResult(listOf(fromSet, other), 2, 1, listOf(warning)))
         assertEquals(
             listOf(
                 "byterails: package com.acme.domain: 2 violations",
@@ -217,8 +264,8 @@ class ReportersTest {
                 "  may use  [hexagonal]",
                 "  NOT ALLOWED  uses org.springframework.web.client, which no rule allows",
                 "    fix      add pkg(\"domain\") { allow(\"org.springframework.web.client\") } to the rules file",
-                "    OrderService.kt:42,44  OrderService uses RestClient in place, client (+1 generated member)",
-                "    OrderService.kt:42,44  OrderService uses RestTemplate in place, client (+1 generated member)",
+                "    OrderService.kt:7  import org.springframework.web.client.RestTemplate",
+                "    OrderService.kt:8  import org.springframework.web.client.RestClient",
                 "",
                 "byterails: [hexagonal] stands for the language baseline: kotlin, java.lang",
                 "byterails: warning: byterails.kts:7: packages depend on each other in a cycle: a -> b -> a",
@@ -272,7 +319,7 @@ class ReportersTest {
                 "  DENIED       uses jakarta.persistence, which deny(\"jakarta.persistence\") forbids",
                 "    rule     deny(\"jakarta.persistence\") in pkg(\"com.acme.domain\") at byterails.kts:14",
                 "    fix      lift the deny",
-                "    Order.kt  Order uses EntityManager in entityManager",
+                "    Order.kt:5  import jakarta.persistence.EntityManager",
                 "",
                 "byterails: warning: 30 violations in 30 classes are not listed",
                 "byterails: 31 violations (30 not listed) in 1 group, 1,204 classes, 17 packages, 1 warning",
@@ -303,15 +350,21 @@ class ReportersTest {
             ),
         )
         val may = "no rule allows it; pkg(\"com.acme.domain\") at byterails.kts:12 may use com.acme.domain, java.lang, java.time, java.util, kotlin"
+        val lambdaBody = "com.acme.domain.Shipping\$send\$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"
         assertEquals(
             listOf(
-                "byterails: DENIED       Order.kt  com.acme.domain.Order.entityManager uses jakarta.persistence.EntityManager; deny(\"jakarta.persistence\") in pkg(\"com.acme.domain\") at byterails.kts:14",
-                "byterails: NOT ALLOWED  OrderService.kt:42  com.acme.domain.OrderService.place(Lcom/acme/domain/Order;)V uses org.springframework.web.client.RestTemplate; $may",
-                "byterails: NOT ALLOWED  OrderService.kt:44  com.acme.domain.OrderService.place(Lcom/acme/domain/Order;)V uses org.springframework.web.client.RestTemplate; $may",
-                "byterails: NOT ALLOWED  OrderService.kt  com.acme.domain.OrderService.getClient()Lorg/springframework/web/client/RestTemplate; uses org.springframework.web.client.RestTemplate (generated); $may",
-                "byterails: NOT ALLOWED  OrderService.kt  com.acme.domain.OrderService.client uses org.springframework.web.client.RestTemplate; $may",
-                "byterails: NOT ALLOWED  Shipping.kt  com.acme.domain.Shipping.client uses org.springframework.web.client.RestClient; $may",
-                "byterails: NOT ALLOWED  Shipping.kt:61  com.acme.domain.Shipping\$send\$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object; uses org.springframework.web.client.RestClient; $may",
+                "byterails: DENIED       Order.kt:5  import jakarta.persistence.EntityManager; deny(\"jakarta.persistence\") in pkg(\"com.acme.domain\") at byterails.kts:14",
+                "byterails:              Order.kt  com.acme.domain.Order.entityManager uses jakarta.persistence.EntityManager",
+                "byterails: NOT ALLOWED  OrderService.kt:7  import org.springframework.web.client.RestTemplate; $may",
+                "byterails:              OrderService.kt:42  com.acme.domain.OrderService.place(Lcom/acme/domain/Order;)V uses org.springframework.web.client.RestTemplate",
+                "byterails:              OrderService.kt:44  com.acme.domain.OrderService.place(Lcom/acme/domain/Order;)V uses org.springframework.web.client.RestTemplate",
+                "byterails:              OrderService.kt  com.acme.domain.OrderService.getClient()Lorg/springframework/web/client/RestTemplate; uses org.springframework.web.client.RestTemplate (generated)",
+                "byterails:              OrderService.kt  com.acme.domain.OrderService.client uses org.springframework.web.client.RestTemplate",
+                "byterails: NOT ALLOWED  Shipping.kt:4  import org.springframework.web.client.RestClient; $may",
+                "byterails:              Shipping.kt  com.acme.domain.Shipping.client uses org.springframework.web.client.RestClient",
+                "byterails:              Shipping.kt:61  $lambdaBody uses org.springframework.web.client.RestClient",
+                "byterails: NOT ALLOWED  Shipping.kt:61  org.springframework.web.client.RestOperations written out in full; $may",
+                "byterails:              Shipping.kt:61  $lambdaBody uses org.springframework.web.client.RestOperations",
                 "byterails: rules of com.acme.domain: pkg(\"com.acme.domain\") at byterails.kts:12",
                 "byterails:   allow(\"kotlin\") at the top of byterails.kts:2",
                 "byterails:   deny(\"jakarta.persistence\") in pkg(\"com.acme.domain\") at byterails.kts:14",
@@ -319,20 +372,31 @@ class ReportersTest {
             VerboseReporter.render(result.copy(packageRules = rules)),
         )
         assertEquals(
-            listOf("byterails: NAMING       Order.kt  com.acme.domain.Order must end with \"UseCase\"; naming { endsWith(\"UseCase\") } in pkg(\"com.acme.domain\") at byterails.kts:9"),
+            listOf("byterails: NAMING       Order.kt:9  com.acme.domain.Order must end with \"UseCase\"; naming { endsWith(\"UseCase\") } in pkg(\"com.acme.domain\") at byterails.kts:9"),
             VerboseReporter.render(misnamed),
         )
     }
 
     @Test
-    fun `json carries the same facts, one violation per class and type with every site`() {
+    fun `json carries the same facts, one violation per import with its file and line and every site`() {
         val json = JsonReporter.render(result)
-        assertTrue(json.contains("\"schema\": 2"))
+        assertTrue(json.contains("\"schema\": 3"))
         assertTrue(json.contains("\"classes\": 1204"))
         assertTrue(json.contains("\"kind\": \"DENIED\""))
-        assertTrue(json.contains("\"sites\": [{\"kind\": \"field\", \"name\": \"entityManager\", \"member\": \"entityManager\"}]"))
-        assertTrue(json.contains("{\"kind\": \"method\", \"name\": \"place\", \"descriptor\": \"(Lcom/acme/domain/Order;)V\", \"line\": 42, \"member\": \"place\"}"))
-        assertTrue(json.contains("{\"kind\": \"method\", \"name\": \"getClient\", \"descriptor\": \"()Lorg/springframework/web/client/RestTemplate;\", \"generated\": true}"))
+        assertTrue(json.contains("\"sourceFile\": \"Order.kt\", \"line\": 5, \"source\": {\"form\": \"import\", \"text\": \"import jakarta.persistence.EntityManager\"}"), json)
+        assertTrue(json.contains("\"line\": 61, \"source\": {\"form\": \"qualified\", \"text\": \"org.springframework.web.client.RestOperations\"}"), json)
+        val site = "{\"class\": \"com.acme.domain.Order\", \"target\": \"jakarta.persistence.EntityManager\", \"kind\": \"field\", \"name\": \"entityManager\", \"member\": \"entityManager\"}"
+        assertTrue(json.contains("\"sites\": [$site]"), json)
+        assertTrue(json.contains("\"kind\": \"method\", \"name\": \"place\", \"descriptor\": \"(Lcom/acme/domain/Order;)V\", \"line\": 42, \"member\": \"place\"}"))
+        assertTrue(json.contains("\"kind\": \"method\", \"name\": \"getClient\", \"descriptor\": \"()Lorg/springframework/web/client/RestTemplate;\", \"generated\": true}"))
+        assertTrue(json.contains("{\"class\": \"com.acme.domain.Shipping\$send\$1\", \"target\": \"org.springframework.web.client.RestClient\", \"kind\": \"method\""), "a site names its class: $json")
+        assertTrue(!json.contains("\"targets\""), "an import of one type lists no targets")
+        val wildcard = notAllowed.copy(
+            occurrences = notAllowed.occurrences + Occurrence(Site.Field("other"), null, "other", orderService, restClient),
+            source = import(3, "org.springframework.web.client.*"),
+        )
+        val both = "\"targets\": [\"org.springframework.web.client.RestTemplate\", \"org.springframework.web.client.RestClient\"]"
+        assertTrue(JsonReporter.render(CheckResult(listOf(wildcard), 1, 1, emptyList())).contains(both), "a wildcard lists the types it brings in")
         assertTrue(json.contains("\"rule\": {\"text\": \"deny(\\\"jakarta.persistence\\\")\", \"package\": \"com.acme.domain\", \"block\": \"pkg(\\\"com.acme.domain\\\")\", \"location\": \"byterails.kts:14\"}"))
         assertTrue(json.contains("\"allows\": [\"com.acme.domain\", \"java.lang\", \"java.time\", \"java.util\", \"kotlin\"]"))
         assertTrue(json.contains("\"declaration\": {\"package\": \"com.acme.domain\", \"text\": \"pkg(\\\"com.acme.domain\\\")\", \"location\": \"byterails.kts:12\", \"flat\": false, \"isolated\": false}"))

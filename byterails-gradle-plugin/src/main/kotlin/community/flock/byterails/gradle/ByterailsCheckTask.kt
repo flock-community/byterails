@@ -4,11 +4,13 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileTree
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.IgnoreEmptyDirectories
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
@@ -20,6 +22,7 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.util.PatternSet
 import java.io.File
 
 @CacheableTask
@@ -39,11 +42,21 @@ abstract class ByterailsCheckTask : DefaultTask() {
     abstract val classDirs: ConfigurableFileCollection
 
     /**
-     * The source directories of the classes, for naming a source file by its full path. Only the
-     * messages depend on them; the classes they compile to are the input.
+     * The source directories of the classes, for naming a source file by its full path and placing a
+     * violation at the line of its import. The Java and Kotlin files in them are inputs through [sourceFiles].
      */
     @get:Internal
     abstract val sourceDirs: ConfigurableFileCollection
+
+    /**
+     * The Java and Kotlin files under [sourceDirs]. A violation stands at the line of its import, which
+     * an edit of the imports alone can move without changing a class, so they are inputs too.
+     */
+    @get:InputFiles
+    @get:IgnoreEmptyDirectories
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    val sourceFiles: FileTree
+        get() = sourceDirs.asFileTree.matching(PatternSet().include("**/*.java", "**/*.kt"))
 
     @get:InputFiles
     @get:Classpath

@@ -2,6 +2,7 @@ package community.flock.byterails.report
 
 import community.flock.byterails.analysis.Site
 import community.flock.byterails.check.CheckResult
+import community.flock.byterails.check.SourceForm
 import community.flock.byterails.check.Violation
 import community.flock.byterails.check.ViolationGroup
 import community.flock.byterails.check.ViolationKind
@@ -13,7 +14,8 @@ import java.util.Locale
  * goes into one table. The other violations are grouped by where they come from: a heading per slice,
  * under it a heading per package with the facts its violations share, the declaration and what the
  * package may use, and under that one block per [ViolationGroup] with a sentence, the fix and one line
- * per class. Violations marked [Violation.unlisted] are counted and not printed.
+ * per violation: the source file and line, then the import, the name written out in full, or the class.
+ * Violations marked [Violation.unlisted] are counted and not printed.
  */
 object ConsoleReporter {
 
@@ -23,10 +25,7 @@ object ConsoleReporter {
     /** Packages printed in the undeclared table before the rest is left to the verbose output. */
     const val MAX_PACKAGES = 20
 
-    /** Distinct source lines named per member line. */
-    const val MAX_LINES = 6
-
-    /** Members named per member line. */
+    /** Source files named per package of the undeclared table. */
     const val MAX_NAMES = 3
 
     /**
@@ -127,29 +126,21 @@ object ConsoleReporter {
         return wrapped("may use", allows, indent)
     }
 
+    /**
+     * One line per violation, where it stands in the source first: an import, a name written out in
+     * full, or a use of a type the source does not name; for the kinds that report a class as a whole,
+     * one line per class.
+     */
     private fun members(group: ViolationGroup, verboseSwitch: String, indent: String): List<String> {
         val rows = if (group.perClass) {
             group.members.groupBy { it.reportedClass }.map { (owner, members) ->
-                Row(members.firstNotNullOfOrNull { it.sourceFile }, emptyList(), display(owner))
+                val own = members.firstOrNull { it.className == owner } ?: members.first()
+                Row(own.sourceFile, own.source?.line, own.location, display(owner))
             }
         } else {
-            group.members.groupBy { it.reportedClass to it.target }.map { (key, members) ->
-                val (owner, target) = key
-                val occurrences = members.flatMap { it.occurrences }
-                // Members in the order a reader finds them in the source; a member without a line number comes last.
-                val named = occurrences.filter { it.member != null }.groupBy { it.member!! }
-                    .entries.sortedBy { (_, at) -> at.mapNotNull { it.line }.minOrNull() ?: Int.MAX_VALUE }
-                    .map { it.key }
-                val generated = occurrences.filter { it.member == null }.map { it.site }.distinct().size
-                val where = if (named.isNotEmpty()) {
-                    list(named) + if (generated > 0) " (+$generated generated ${plural(generated, "member")})" else ""
-                } else {
-                    list(occurrences.map { siteName(it.site) }.distinct())
-                }
-                Row(members.firstNotNullOfOrNull { it.sourceFile }, members.flatMap { it.lines }.distinct().sorted(), "${display(owner)} uses ${display(target!!)} in $where")
-            }
+            group.members.map { Row(it.sourceFile, it.source?.line, it.location, describe(it)) }
         }
-        val sorted = rows.sortedWith(compareBy<Row> { it.file ?: "" }.thenBy { it.lines.firstOrNull() ?: Int.MAX_VALUE }.thenBy { it.text })
+        val sorted = rows.sortedWith(compareBy<Row> { it.file ?: "" }.thenBy { it.line ?: Int.MAX_VALUE }.thenBy { it.text })
         val shown = sorted.take(MAX_MEMBERS)
         val width = shown.maxOf { it.location.length }
         val lines = shown.map { "$indent${it.location.padEnd(width)}  ${it.text}".trimEnd() }.toMutableList()
@@ -158,14 +149,18 @@ object ConsoleReporter {
         return lines
     }
 
-    private class Row(val file: String?, val lines: List<Int>, val text: String) {
-        val location: String get() {
-            val name = file ?: "(no source file)"
-            if (lines.isEmpty()) return name
-            val shown = lines.take(MAX_LINES).joinToString(",")
-            return "$name:$shown" + if (lines.size > MAX_LINES) ",..." else ""
-        }
+    /**
+     * What stands at the line of a reference violation: `import org.acme.Order`, `org.acme.Order written
+     * out in full`, or the class that uses the type, `without an import` when the source was read.
+     */
+    private fun describe(violation: Violation): String = when (violation.source?.form) {
+        SourceForm.IMPORT -> violation.source.text
+        SourceForm.QUALIFIED -> "${violation.source.text} written out in full"
+        SourceForm.USE -> "${display(violation.reportedClass)} uses ${violation.target} without an import"
+        else -> "${display(violation.reportedClass)} uses ${violation.target}"
     }
+
+    private class Row(val file: String?, val line: Int?, val location: String, val text: String)
 
     private fun undeclaredTable(groups: List<ViolationGroup>, verboseSwitch: String): List<String> {
         val packages = groups.sortedBy { it.packageName }
@@ -182,7 +177,7 @@ object ConsoleReporter {
         val nameWidth = names.maxOf { it.length }
         val countWidth = counts.maxOf { it.length }
         shown.forEachIndexed { i, group ->
-            val files = list(group.members.mapNotNull { it.sourceFile }.distinct())
+            val files = list(group.members.filter { it.sourceFile != null }.map { it.location }.distinct())
             val note = if (single) "" else group.declaration?.let { near ->
                 val at = near.location?.let { " at $it" } ?: ""
                 if (near.flat) "   under flat ${near.text}$at, which covers no sub-packages" else "   nearest: ${near.text}$at"
@@ -228,16 +223,6 @@ object ConsoleReporter {
 
     /** `JavaUser.Point` for a nested class, `OrderService` otherwise. */
     private fun display(name: ClassName): String = name.simpleName.replace('$', '.')
-
-    private fun siteName(site: Site): String = when (site) {
-        Site.ClassHeader -> "the class declaration"
-        is Site.Field -> site.name
-        is Site.Method -> when (site.name) {
-            "<init>" -> "the constructor"
-            "<clinit>" -> "the static initializer"
-            else -> site.name
-        }
-    }
 
     private fun number(n: Int) = String.format(Locale.ROOT, "%,d", n)
 

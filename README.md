@@ -274,7 +274,7 @@ feature of the two plugins; the command line checks against one rules file.
 byterails: package com.acme.shared: 1 violation
   WRONG MODULE is compiled in module "customers" but lies outside its package com.acme.customers
     fix      move the classes under com.acme.customers, or into the project of the module that owns them
-    Misplaced.java  Misplaced
+    Misplaced.java:1  Misplaced
 ```
 
 Maven takes the module in the plugin configuration of the module's POM:
@@ -398,7 +398,7 @@ byterails: package com.acme.sales.domain: 1 violation
   may use  [hexagonal]
   NOT ALLOWED  uses java.net, which no rule allows
     fix      add pkg("domain") { allow("java.net") } to slice { }
-    Leak.java  Leak uses URI in endpoint
+    Leak.java:3  import java.net.URI
 
 byterails: [hexagonal] stands for the language baseline: kotlin, org.jetbrains.annotations, java.lang, java.util, java.time, java.math, java.text
 ```
@@ -658,13 +658,23 @@ the classes, a rules file or a setting changes.
 The output follows where a violation comes from: a heading per slice, under it a heading per package,
 and under that one block per cause. The package heading says once what its blocks share: the block of
 the rules file that declares the package, with its line, and what the package may use. A block is a
-sentence about the package, a `fix` row naming the change to the rules file that would settle it (moving the code is always the other way out, so it is not repeated), and one line per class that starts with
-the source location and names the members involved. Violations with the same cause, that is the same
-package, kind, referenced package and deciding rule, form one block, because they are one line to
-change in the rules file or one piece of code to move. A violation is one class and one referenced
-type: members the compiler generated, such as property accessors, record methods and lambda bodies,
-fold into the member the developer wrote, and a lambda or anonymous class is reported under the class
-and method it was written in. Undeclared packages are one table for the run.
+sentence about the package, a `fix` row naming the change to the rules file that would settle it (moving the code is always the other way out, so it is not repeated), and one line per violation that
+starts with the source file and line. Violations with the same cause, that is the same package, kind,
+referenced package and deciding rule, form one block, because they are one line to change in the rules
+file or one piece of code to move. Undeclared packages are one table for the run.
+
+A violation is an import, not a use: one import statement that brings in a type the package may not
+use, or one line that writes such a type out in full, package and all. How often the class uses the
+type, and in which members, does not change it: the classes compiled from one source file, its lambdas,
+anonymous and nested classes among them, share the imports of the file, so the import is one violation
+for all of them. A wildcard import is one violation for every type it brings in that the package may
+not use, and an import of a class covers its nested classes. A type the source names neither way,
+because it is inferred, inherited, or comes in with an inline function or a Kotlin top-level function
+of another package, stands at the first line that uses it, `OrderService uses org.acme.Clock without an
+import`. Byterails still finds the references in the class files, so an import the compiled code does
+not use, or one that only brings in a constant the compiler copies, is not a violation. A class reported
+as a whole, undeclared or in the wrong module, stands at its package statement, and a misnamed class at
+its declaration.
 
 ```
 byterails: package com.acme.domain: 3 violations
@@ -672,20 +682,24 @@ byterails: package com.acme.domain: 3 violations
   may use  java.lang, java.time, java.util, kotlin, org.jetbrains.annotations
   NOT ALLOWED  uses org.springframework.web.client, which no rule allows
     fix      add allow("org.springframework.web.client") to pkg("domain")
-    /work/shop/src/main/kotlin/com/acme/domain/OrderService.kt:42  OrderService uses RestTemplate in place
-    /work/shop/src/main/kotlin/com/acme/domain/Shipping.kt         Shipping uses RestClient in client
+    /work/shop/src/main/kotlin/com/acme/domain/OrderService.kt:5  import org.springframework.web.client.RestTemplate
+    /work/shop/src/main/kotlin/com/acme/domain/Shipping.kt:3      import org.springframework.web.client.*
   DENIED       uses jakarta.persistence, which deny("jakarta.persistence") forbids
     rule     deny("jakarta.persistence") in pkg("com.acme.domain") at /work/shop/byterails.kts:14
     fix      lift the deny
-    /work/shop/src/main/kotlin/com/acme/domain/Order.kt  Order uses EntityManager in entityManager
+    /work/shop/src/main/kotlin/com/acme/domain/Order.kt:18  jakarta.persistence.EntityManager written out in full
 
 byterails: 3 violations in 2 groups, 1,204 classes, 17 packages
 ```
 
-Every file is named by its full path, the rules file, the source files and the report, so a console
-or an IDE turns each into a link. The plugins find a source file under the source directories of the
-build; the command line takes them with `--sources`, and names a source file by its file name
-without them. With a base package, a `fix` row writes a package the way the rules
+Every file is named by its full path, the rules file, the source files and the report, and a source
+file with the line of the violation, so a console or an IDE turns each into a link to the import. The
+plugins find a source file under the source directories of the build; the command line takes them with
+`--sources`. Without them the source files are not read: a file is named by its file name, and a
+violation stands at the first line of the class file that uses the type, `OrderService.kt:42  OrderService
+uses org.springframework.web.client.RestTemplate`, one per type and source file.
+
+With a base package, a `fix` row writes a package the way the rules
 file does, relative to the base package: `pkg("domain")` and `allow("infra.web")`, not the fully
 qualified name. A package outside the base package keeps its full name.
 
@@ -709,11 +723,11 @@ fix when the reference is one every compiler emits, `kotlin`, `java.lang` or
 
 A build without [base rules](#base-rules) and without root allows for the language has such a
 reference in every class. When there are twenty or more uses of `java`, `kotlin` or
-`org.jetbrains.annotations` that no rule allows, in at least half of the classes that have rules, the
+`org.jetbrains.annotations` that no rule allows, in at least half of the source files that have rules, the
 console leaves them out and one warning stands in for them. They still count, and still fail the build:
 
 ```
-byterails: warning: 1834 violations in 212 classes are not listed: they use the Kotlin and Java standard libraries, which no rule allows. Apply the kotlin base rules, baseRules "kotlin" in the build or kotlin() in the rules file, or allow the packages in the root block; the JSON report and the verbose output list every one
+byterails: warning: 1834 violations in 212 files are not listed: they use the Kotlin and Java standard libraries, which no rule allows. Apply the kotlin base rules, baseRules "kotlin" in the build or kotlin() in the rules file, or allow the packages in the root block; the JSON report and the verbose output list every one
 byterails: 1,837 violations (1,834 not listed) in 2 groups, 212 classes, 17 packages, 1 warning
 ```
 
@@ -723,17 +737,21 @@ files of each package, and a note when a flat declaration sits just above it:
 ```
 byterails: UNDECLARED   2 packages are not declared
   fix      declare each with pkg("...") in byterails.kts, or move its classes into a declared package; only declared packages may exist
-  com.acme.billing        3 classes  Invoice.kt, InvoiceLine.kt, Tax.kt
-  com.acme.infra.web.dto  1 class    OrderDto.kt   under flat pkg("com.acme.infra.web") at byterails.kts:31, which covers no sub-packages
+  com.acme.billing        3 classes  Invoice.kt:1, InvoiceLine.kt:1, Tax.kt:1
+  com.acme.infra.web.dto  1 class    OrderDto.kt:1   under flat pkg("com.acme.infra.web") at byterails.kts:31, which covers no sub-packages
 ```
 
-The summary counts one violation per class and referenced type, and per class for the kinds that
-report a class as a whole. A block shows at most ten lines, a line names at most three members and
-six line numbers, and the undeclared table shows at most twenty packages; what was left out is
-announced with the switch that prints it. The JSON report under
-`build/reports/byterails/violations.json` holds every reference, one entry per class and referenced
-type with every site under `sites` (schema 2), the `slice` it lies in and `"unlisted": true` when the
-console left it out, next to the counts and the warnings, and so does the verbose output. `-Pbyterails.verbose=true`, or `byterails { verbose.set(true) }`, prints the settings
+The summary counts one violation per import and per line that writes a type out in full, and per
+class for the kinds that report a class as a whole. A block shows at most ten lines and the undeclared
+table at most twenty packages; what was left out is announced with the switch that prints it. The JSON
+report under `build/reports/byterails/violations.json` (schema 3) holds every violation with its
+`sourceFile` and `line`, and under `source` what stands on that line: its `form`, `import`,
+`qualified`, `use`, `class_file`, `class` or `package`, and its `text`, the import statement or the name
+as written. Every class file reference the violation stands for is under `sites`, with the `class` that
+holds it, the `target` type, the member and the line the class file records; `targets` lists the types
+when a wildcard brings in more than one. Each entry has the `slice` it lies in and `"unlisted": true`
+when the console left it out, next to the counts and the warnings. The verbose output prints the same,
+every site on a line of its own. `-Pbyterails.verbose=true`, or `byterails { verbose.set(true) }`, prints the settings
 of the run, every reference on a line of its own with the fully qualified names and the JVM descriptor
 as they stand in the class file, and the rules in effect for every package that has a violation. The
 same lines are logged at Gradle's info level, so `--info` shows them too. When the violations fail
@@ -816,7 +834,7 @@ java -cp <byterails-core, byterails-rules and their dependencies> community.floc
 | --- | --- |
 | `--rules <file>` | The rules file. Required unless `--base-rules` or `--default-rules` is given. |
 | `--classes <dir>[:<dir>...]` | The class directories, separated by the platform's path separator; the option may be repeated. Required. |
-| `--sources <dir>[:<dir>...]` | The source directories of the classes; with them a violation names its source file by full path. The option may be repeated. |
+| `--sources <dir>[:<dir>...]` | The source directories of the classes; with them a violation names its source file by full path and stands at the import, or the line that writes the type out in full. The option may be repeated. |
 | `--base-package <package>` | The package the rules file is relative to. |
 | `--slices <a,b>` | The slices the `slice { }` block applies to. |
 | `--base-rules <a,b>` | Ids of the base rule sets to apply. |

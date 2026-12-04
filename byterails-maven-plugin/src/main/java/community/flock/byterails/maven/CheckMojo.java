@@ -235,7 +235,7 @@ public class CheckMojo extends AbstractMojo {
         return file.toPath().toAbsolutePath().normalize().toString();
     }
 
-    /** Where the sources of this module's classes lie, so a violation names its source file by full path. */
+    /** Where the sources of this module's classes lie, so a violation names its source file by full path and stands at its import. */
     private List<File> sourceDirs() {
         List<File> result = new ArrayList<>();
         if (project == null) return result;

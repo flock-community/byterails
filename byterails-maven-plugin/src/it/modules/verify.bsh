@@ -5,14 +5,14 @@ String log = new String(Files.readAllBytes(new File(basedir, "build.log").toPath
 String root = basedir.getCanonicalPath() + File.separator;
 String[] expected = {
     "  WRONG MODULE belongs to module \"orders\", which owns com.acme.orders, but is compiled outside the modules",
-    "tools/src/main/java/com/acme/orders/Stray.java  Stray",
+    "tools/src/main/java/com/acme/orders/Stray.java:1  Stray",
     "  NOT ALLOWED  uses com.acme.orders.domain, which no rule allows",
-    "Customer.java  Customer uses Order in order",
+    "Customer.java:5  com.acme.orders.domain.Order written out in full",
     "may use  com.acme.orders.api, java.lang",
     "  EXCLUSIVE    uses java.util, which only com.acme.orders.domain may use",
     "rule     exclusive(\"java.util\") in pkg(\"com.acme.orders.domain\") at " + root + "orders" + File.separator + "byterails.kts:7",
     "  WRONG MODULE is compiled in module \"customers\" but lies outside its package com.acme.customers",
-    "customers/src/main/java/com/acme/shared/Misplaced.java  Misplaced",
+    "customers/src/main/java/com/acme/shared/Misplaced.java:1  Misplaced",
     "byterails: 0 violations in 2 classes, 2 packages",
     "byterails: 0 violations in 1 class, 1 package"
 };

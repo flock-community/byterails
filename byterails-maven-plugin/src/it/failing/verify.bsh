@@ -6,7 +6,7 @@ String root = basedir.getCanonicalPath() + File.separator;
 String[] expected = {
     "  EXCLUSIVE    uses java.util, which only com.acme.infra may use",
     "rule     exclusive(\"java.util\") in pkg(\"com.acme.infra\") at " + root + "byterails.kts:6",
-    "[ERROR]     " + root + "src/main/java/com/acme/domain/OrderList.java  OrderList uses List in orders",
+    "[ERROR]     " + root + "src/main/java/com/acme/domain/OrderList.java:3  import java.util.List",
     "byterails: 1 violation in 1 group, 3 classes, 2 packages",
     "byterails: 1 violation, listed above; every reference is in " + root + "target/byterails/violations.json and in the output of -Dbyterails.verbose=true"
 };

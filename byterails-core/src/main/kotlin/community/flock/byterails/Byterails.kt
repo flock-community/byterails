@@ -98,10 +98,15 @@ object Byterails {
         return problems
     }
 
-    /** Validates the rule set and checks every class file under [classDirs]. */
-    fun check(ruleSet: RuleSet, classDirs: Iterable<File>): CheckResult {
+    /**
+     * Validates the rule set and checks every class file under [classDirs]. With the [sourceDirs] of the
+     * classes a violation names its source file by full path and stands at the import, see `SourceLocator`;
+     * without them it names the file by its name and stands at the first line that uses the type.
+     */
+    fun check(ruleSet: RuleSet, classDirs: Iterable<File>, sourceDirs: Iterable<File> = emptyList()): CheckResult {
         val warnings = validate(ruleSet)
-        return Checker(ruleSet, warnings).check(ClassDirScanner.scan(classDirs))
+        val sources = SourceFiles(sourceDirs)
+        return Checker(ruleSet, warnings).check(ClassDirScanner.scan(classDirs).map { it.copy(sourceFile = sources.resolve(it)) })
     }
 
     data class Loaded(val ruleSet: RuleSet, val warnings: List<ConfigProblem>)
@@ -142,7 +147,8 @@ object ByterailsRunner {
 
     /**
      * The option that holds the source directories of the classes, a list of File. With them a violation
-     * names its source file by full path, which a console turns into a link; without them by file name.
+     * names its source file by full path, which a console turns into a link, and stands at the line of
+     * the import; without them it names the file by its name and stands at the first line that uses the type.
      */
     const val SOURCE_DIRS = "sourceDirs"
 

@@ -6,12 +6,14 @@ import community.flock.byterails.check.Occurrence
 import community.flock.byterails.check.Violation
 
 /**
- * Renders a [CheckResult] as JSON with a stable schema. Schema version 2: a violation is one class
- * and one referenced type, with every place the type was found under `sites`.
+ * Renders a [CheckResult] as JSON with a stable schema. Schema version 3: a violation is one import,
+ * one line that writes a type out in full, or one class, at the `sourceFile` and `line` that `source`
+ * describes; a reference violation lists the types it stands for under `targets` when there are more
+ * than one, and every place a class file names one of them under `sites`, each with its class and type.
  */
 object JsonReporter {
 
-    const val SCHEMA = 2
+    const val SCHEMA = 3
 
     fun render(result: CheckResult): String = buildString {
         append("{\n")
@@ -44,7 +46,12 @@ object JsonReporter {
         v.slice?.let { fields += "\"slice\": ${quote(it)}" }
         v.owner?.let { fields += "\"owner\": ${quote(it.name)}" }
         v.sourceFile?.let { fields += "\"sourceFile\": ${quote(it)}" }
+        v.source?.let { source ->
+            source.line?.let { fields += "\"line\": $it" }
+            fields += "\"source\": {\"form\": ${quote(source.form.name.lowercase())}, \"text\": ${quote(source.text)}}"
+        }
         v.target?.let { fields += "\"target\": ${quote(it.name)}" }
+        if (v.targets.size > 1) fields += "\"targets\": [${v.targets.joinToString(", ") { quote(it.name) }}]"
         if (v.occurrences.isNotEmpty()) fields += "\"sites\": [${v.occurrences.joinToString(", ") { render(it) }}]"
         v.rule?.let { rule ->
             val parts = mutableListOf("\"text\": ${quote(rule.text)}")
@@ -89,7 +96,7 @@ object JsonReporter {
     }
 
     private fun render(occurrence: Occurrence): String {
-        val parts = mutableListOf<String>()
+        val parts = mutableListOf("\"class\": ${quote(occurrence.className.name)}", "\"target\": ${quote(occurrence.target.name)}")
         when (val site = occurrence.site) {
             Site.ClassHeader -> parts += "\"kind\": \"class\""
             is Site.Field -> {
