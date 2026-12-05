@@ -19,6 +19,7 @@ import community.flock.byterails.model.withSlices
 import community.flock.byterails.report.ConsoleReporter
 import community.flock.byterails.report.JsonReporter
 import community.flock.byterails.report.VerboseReporter
+import community.flock.byterails.script.RulesLoader
 import community.flock.byterails.script.ScriptLoader
 import community.flock.byterails.validation.RuleSetValidator
 import java.io.File
@@ -28,7 +29,7 @@ import java.util.function.Consumer
 object Byterails {
 
     /**
-     * Loads and validates a `byterails.kts` file.
+     * Loads and validates a rules file: a `byterails.kts` script, or a declarative `byterails.dsl`.
      *
      * @param basePackage an optional package every declaration in the file is relative to; see [withBasePackage].
      * @param slices the slices the file's `slice { }` block applies to, relative to the base package; see [withSlices].
@@ -49,13 +50,13 @@ object Byterails {
     ): Loaded = load(rulesFile, scriptCacheDir, basePackage, slices, defaultRules, emptyList(), null, null, baseRules, slicePattern)
 
     /**
-     * Loads and validates the rules of a build with modules: the root `byterails.kts` plus the rules
+     * Loads and validates the rules of a build with modules: the root rules file plus the rules
      * file of every module, for a check of the classes of [module].
      *
      * @param modules every module of the build, this one included; see [ModuleConfiguration].
      * @param module the module whose classes are checked, or null for a project outside the modules.
      * @param rootDir the root directory of the build. Rules files are named by their full path in
-     *   locations and messages, so a violation says which `byterails.kts` it means.
+     *   locations and messages, so a violation says which rules file it means.
      * @param slicePattern the pattern of the slices of the root rules file; a module's slices have the
      *   pattern its [ModuleConfiguration] names.
      */
@@ -75,15 +76,15 @@ object Byterails {
         val defaults = defaultRules.orEmpty().filter { it.isNotBlank() }
         val bases = baseRules.orEmpty().filter { it.isNotBlank() }
         val fromFile = when {
-            rulesFile != null && rulesFile.isFile -> ScriptLoader.load(rulesFile, scriptCacheDir, displayName(rulesFile))
+            rulesFile != null && rulesFile.isFile -> RulesLoader.load(rulesFile, scriptCacheDir, displayName(rulesFile))
             defaults.isNotEmpty() || bases.isNotEmpty() || modules.isNotEmpty() -> RuleSet(emptyList(), emptyList())
-            rulesFile == null -> throw ConfigException("no rules file is configured and no base or default rules are set; add a byterails.kts or set baseRules or defaultRules", phase = ConfigPhase.SETTINGS)
+            rulesFile == null -> throw ConfigException("no rules file is configured and no base or default rules are set; add a byterails.kts or a byterails.dsl, or set baseRules or defaultRules", phase = ConfigPhase.SETTINGS)
             else -> throw ConfigException("the rules file ${rulesFile.absoluteFile.normalize().path} does not exist", phase = ConfigPhase.SETTINGS)
         }
         val sliced = slices.orEmpty().any { it.isNotBlank() }
         val moduleRules = modules.map { configuration ->
             val file = configuration.rulesFile?.takeIf { it.isFile }
-            val own = file?.let { ScriptLoader.load(it, scriptCacheDir, displayName(it)) } ?: RuleSet(emptyList(), emptyList())
+            val own = file?.let { RulesLoader.load(it, scriptCacheDir, displayName(it)) } ?: RuleSet(emptyList(), emptyList())
             val moduleSlices = configuration.slices.filter { it.isNotBlank() }
             ModuleRules(
                 configuration.name,

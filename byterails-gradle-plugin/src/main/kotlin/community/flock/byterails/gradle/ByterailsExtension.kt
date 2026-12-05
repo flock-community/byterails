@@ -9,7 +9,8 @@ import org.gradle.api.provider.Property
 abstract class ByterailsExtension {
 
     /**
-     * The rules file. Defaults to `byterails.kts` in the root project directory. It may be absent
+     * The rules file: a Kotlin script, or a declarative file when its name ends in `.dsl`. Defaults to
+     * `byterails.kts` in the root project directory, or `byterails.dsl` when that is the one there. It may be absent
      * when [baseRules] or [defaultRules] is set; the check then runs on those rule sets alone.
      */
     abstract val rulesFile: RegularFileProperty
@@ -59,15 +60,15 @@ abstract class ByterailsExtension {
     /**
      * The module this project is: a package relative to the base package, for example `orders`, that
      * this project's classes must live in and no other project may put classes in. The module's own
-     * `byterails.kts`, see [moduleRulesFile], declares what lies under it, and every project's check
+     * rules file, see [moduleRulesFile], declares what lies under it, and every project's check
      * loads the rules files of all modules. On a module project, [slices], [baseRules] and [defaultRules] belong to
      * the module. Unset by default: the project is then checked against the root rules file alone.
      */
     abstract val module: Property<String>
 
     /**
-     * The rules file of this [module], relative to the module. Defaults to `byterails.kts` in the
-     * project directory and may be absent, in which case the module has the root rules and its
+     * The rules file of this [module], relative to the module. Defaults to `byterails.kts` or
+     * `byterails.dsl` in the project directory and may be absent, in which case the module has the root rules and its
      * base and default rules only. Ignored when [module] is unset.
      */
     abstract val moduleRulesFile: RegularFileProperty

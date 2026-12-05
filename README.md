@@ -3,9 +3,14 @@
 Whitelist-based architecture guardrails for JVM projects, checked on bytecode.
 
 byterails reads the compiled class files of a module and fails the build when a class references
-something its package was never allowed to reference. One `byterails.kts` file at the root of the
+something its package was never allowed to reference. One rules file at the root of the
 project lists which packages may exist, what each of them may use, and how their classes must be
 named. Anything the file does not mention is a violation.
+
+The rules file comes in two variations with one language: `byterails.kts`, a Kotlin script, in which
+the rules can be programmed, and `byterails.dsl`, the same file without the programming, see
+[A declarative rules file](#a-declarative-rules-file). This document writes `byterails.kts`; everything
+it says about the rules file holds for both.
 
 Because it works on class files, one rule set covers Kotlin, Java and any other JVM language in the
 same module, and the references it checks are the ones the compiler actually emitted.
@@ -13,8 +18,8 @@ same module, and the references it checks are the ones the compiler actually emi
 ## Installing
 
 The artifacts are published to Maven Central under the group `community.flock.byterails`:
-`byterails-dsl` with the rule model, the `byterails { }` DSL and the `byterails.kts` script definition,
-`byterails-core` with the bytecode analysis, the checker and the script loader, `byterails-rules` with
+`byterails-dsl` with the rule model, the `byterails { }` DSL, the `byterails.kts` script definition and the reader of `byterails.dsl`,
+`byterails-core` with the bytecode analysis, the checker and the loader of the rules file, `byterails-rules` with
 the rule sets described under [Base rules](#base-rules) and [Default rules](#default-rules), `byterails-gradle-plugin` with the
 plugin id `community.flock.byterails`, and `byterails-maven-plugin`. Both plugins put the core and the
 rule sets on the tool classpath. A project that uses the library directly depends on
@@ -58,7 +63,8 @@ dependencies {
 ```
 
 The definition applies to every file whose name ends in `byterails.kts`, so a module's `byterails.kts`
-and a qualified `orders.byterails.kts` are both recognised.
+and a qualified `orders.byterails.kts` are both recognised. A `byterails.dsl` needs none of this: it
+is edited with the language server for `.dsl` files, in any editor.
 
 ## The rules file
 
@@ -145,6 +151,84 @@ byterails: 2 problems in byterails.kts
 A file that does not compile prints the compiler's messages the same way, with the column and a caret;
 a file that throws names the line; a build setting that does not fit the file, such as slices without
 a `slice { }` block, says so under `problems in the build settings`.
+
+## A declarative rules file
+
+A rules file is a `byterails.kts` or a `byterails.dsl`. Both hold the same `byterails { }` block with
+the same keywords, and the same text means the same rules in either.
+
+| | `byterails.kts` | `byterails.dsl` |
+| --- | --- | --- |
+| What it is | A Kotlin script: dynamic. | A declaration: the calls and blocks of the DSL, and nothing else. |
+| Programming | Values, loops, functions of your own, anything Kotlin has. | None. The file can only declare rules. |
+| How it is loaded | Compiled and run by the Kotlin script host, and cached by content. | Read as it stands, without a compiler. |
+| Editor support | IntelliJ IDEA, through the script definition in `byterails-dsl`. | Any editor, through the language server of [flock-community/dsl-lang](https://github.com/flock-community/dsl-lang). |
+
+```kotlin
+// byterails.dsl
+byterails {
+    kotlin()
+
+    pkg("com.acme.domain") {
+        isolated()
+        naming { endsWith("Service"); matches("[A-Z]\\w+Id") }
+    }
+
+    pkg("com.acme.infra.persistence") {
+        allow("com.acme.domain")
+        exclusive("org.jooq")
+    }
+}
+```
+
+A `.dsl` file holds calls, `name("text") { ... }`: a keyword, one string where the keyword takes one,
+and a block of more calls where it takes one. Comments, `;` between two calls on a line, escapes, raw
+strings between `"""`, named arguments such as `pkg(name = "com.acme")` and trailing commas are read
+the way Kotlin reads them, so a valid `byterails.dsl` is a valid `byterails.kts` when it is renamed.
+The other way round holds for a script that does not program. Every keyword of this document is
+there: `allow`, `deny`, `exclusive`, `pkg`, `basePackage`, `exported`, `slice`, `naming` with
+`endsWith`, `startsWith` and `matches`, `isolated`, `flat` and `allowAnything`. A base or default rule
+set is applied by its id, `kotlin()` or `hexagonalSpring()`, which is the keyword the shipped sets
+have in a script, and a rule set of your own on the classpath is applied the same way. In `slice { }`
+that is a set of slice packages only, such as `hexagonal()`.
+
+Anything else is Kotlin code and fails the build, with the line, the column and the way out:
+
+```
+byterails: /work/shop/byterails.dsl does not compile
+  /work/shop/byterails.dsl:1:1: 'val' is Kotlin code, and a .dsl file holds calls with string arguments and blocks only; name the file byterails.kts to program in it
+      val libraries = listOf("org.slf4j", "io.micrometer")
+      ^
+```
+
+So does a call that is no keyword where it stands, every one of them in one run:
+
+```
+byterails: /work/shop/byterails.dsl does not compile
+  /work/shop/byterails.dsl:3:5: 'alow' is not a keyword of byterails { }; did you mean 'allow'?
+      alow("org.slf4j")
+      ^
+  /work/shop/byterails.dsl:4:5: 'exclusive' does not belong in byterails { }; it goes in slice { } or a pkg or basePackage block
+      exclusive("org.jooq")
+      ^
+```
+
+What the rules themselves get wrong, a malformed prefix or an allow that can never apply, is reported
+as for a script, and a violation names the file and the line the same way, `/work/shop/byterails.dsl:14`.
+
+The kind of a file follows from its name: a rules file that ends in `.dsl` is declarative, any other
+is a script. When the build names no rules file, the plugins take the `byterails.dsl` of a directory
+when that is the one there and `byterails.kts` otherwise, for the root file and for the file of a
+[module](#modules) alike, so one module can program its rules while the others declare them. A
+directory with both fails the build, since nothing says which of them holds the rules.
+
+The language server of [flock-community/dsl-lang](https://github.com/flock-community/dsl-lang) is made
+for this syntax: it highlights the file, reports syntax errors while typing, and gives an outline
+and folding of the `pkg` blocks. It comes as a VS Code extension, which claims every `.dsl` file,
+and as a jar, a Node.js script and native executables that speak the language server protocol over
+stdin and stdout, for IntelliJ IDEA with LSP4IJ, Neovim and any other editor with a client; its
+README has the setup for each. The server knows the syntax and not the keywords, so a misspelt
+keyword is found by the check, not by the editor.
 
 ## Slices
 
@@ -678,7 +762,7 @@ plugins {
 ```
 
 The plugin adds a `byterailsCheck` task that reads the classes of the project's `main` source set
-against `byterails.kts` in the root project. The classes and the dependency of `check` on the task come
+against `byterails.kts` or `byterails.dsl` in the root project. The classes and the dependency of `check` on the task come
 with the `java` plugin or one built on it, such as Kotlin's, so apply the plugin to projects that
 compile JVM code. Every project of a multi-module build checks its own classes against the same file,
 plus the rules files of the [modules](#modules) when the build has them. Violations fail the task and
@@ -687,14 +771,14 @@ the classes, a rules file or a setting changes.
 
 | Setting in `byterails { }` | Meaning | Default |
 | --- | --- | --- |
-| `rulesFile` | The rules file. It may be absent when `baseRules` or `defaultRules` is set or the build has modules; otherwise a missing file fails the task. | `byterails.kts` in the root project |
+| `rulesFile` | The rules file. It may be absent when `baseRules` or `defaultRules` is set or the build has modules; otherwise a missing file fails the task. A file that ends in `.dsl` is [declarative](#a-declarative-rules-file). | `byterails.kts` in the root project, or `byterails.dsl` when that is the one there |
 | `basePackage` | The package every name in the rules file is relative to. A subproject inherits the root project's value when the root project applies the plugin. | unset: every name is absolute |
 | `slices` | The [slices](#slices), relative to the base package. | none |
 | `slicePattern` | Where the packages of a slice lie: `{slice}.{pkg}`, `com.acme.orders.domain`, or `{pkg}.{slice}`, `com.acme.domain.orders`; see [Slices inside the layers](#slices-inside-the-layers). A subproject inherits the root project's value. | `{slice}.{pkg}` |
 | `baseRules` | Ids of the [base rule sets](#base-rules) to apply: `java` or `kotlin`. | none |
 | `defaultRules` | Ids of the [default rule sets](#default-rules) to apply. | none |
 | `module` | The [module](#modules) this project is. | unset |
-| `moduleRulesFile` | The rules file of this project's module; ignored without `module`. | `byterails.kts` in the project directory |
+| `moduleRulesFile` | The rules file of this project's module; ignored without `module`. | `byterails.kts` or `byterails.dsl` in the project directory |
 | `reportOnly` | Print the violations and keep the build green. | `-Pbyterails.reportOnly`, else `false` |
 | `verbose` | Print every reference and the rules in effect. | `-Pbyterails.verbose`, else `false` |
 | `toolClasspath` | The byterails core and rule sets the task runs. | the `byterails` configuration: `byterails-core` and `byterails-rules` in the plugin's version |
@@ -782,7 +866,7 @@ files of each package, and a note when a flat declaration sits just above it:
 
 ```
 byterails: UNDECLARED   2 packages are not declared
-  fix      declare each with pkg("...") in byterails.kts, or move its classes into a declared package; only declared packages may exist
+  fix      declare each with pkg("...") in the rules file, or move its classes into a declared package; only declared packages may exist
   com.acme.billing        3 classes  Invoice.kt:1, InvoiceLine.kt:1, Tax.kt:1
   com.acme.infra.web.dto  1 class    OrderDto.kt:1   under flat pkg("com.acme.infra.web") at byterails.kts:31, which covers no sub-packages
 ```
@@ -839,20 +923,20 @@ error, with the stack trace under `--stacktrace` or the verbose switch.
 ```
 
 The `check` goal runs in the `verify` phase and reads the module's compiled classes, the build output
-directory, against `byterails.kts` in the multi-module root directory. Each module checks its own
+directory, against `byterails.kts` or `byterails.dsl` in the multi-module root directory. Each module checks its own
 classes, violations fail the build, and the JSON report lands in `target/byterails/violations.json`.
 A module with `pom` packaging or without compiled classes is passed over.
 
 | Parameter | Property | Default |
 | --- | --- | --- |
-| `<rulesFile>` | `byterails.rulesFile` | `byterails.kts` in the multi-module root directory |
+| `<rulesFile>` | `byterails.rulesFile` | `byterails.kts` in the multi-module root directory, or `byterails.dsl` when that is the one there |
 | `<basePackage>` | `byterails.basePackage` | unset: every name is absolute |
 | `<slices>` | `byterails.slices`, comma-separated | none |
 | `<slicePattern>` | `byterails.slicePattern` | `{slice}.{pkg}` |
 | `<baseRules>` | `byterails.baseRules`, comma-separated | none |
 | `<defaultRules>` | `byterails.defaultRules`, comma-separated | none |
 | `<module>` | `byterails.module` | unset |
-| `<moduleRulesFile>` | `byterails.moduleRulesFile` | `byterails.kts` in the module's directory |
+| `<moduleRulesFile>` | `byterails.moduleRulesFile` | `byterails.kts` or `byterails.dsl` in the module's directory |
 | `<reportOnly>` | `byterails.reportOnly` | `false` |
 | `<verbose>` | `byterails.verbose` | `false` |
 | `<skip>` | `byterails.skip` | `false` |
@@ -963,6 +1047,6 @@ against the Central Portal's staging API; the Maven side uses the Central publis
 
 ## Status
 
-0.1: core library, `byterails.kts` loader, Gradle plugin, Maven plugin, CLI, slices, default rules,
+0.1: core library, `byterails.kts` and `byterails.dsl` loaders, Gradle plugin, Maven plugin, CLI, slices, default rules,
 modules, verbose output. Planned next:
 kind-aware and annotation-conditioned naming, expiring allows, SARIF and JUnit XML reports.

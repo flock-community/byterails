@@ -122,7 +122,7 @@ internal object Messages {
         val fix = if (cls.packageName.isEmpty()) {
             "move the classes into a declared package; the default package cannot be declared"
         } else {
-            "declare it with $declare in byterails.kts, or move its classes into a declared package"
+            "declare it with $declare in the rules file, or move its classes into a declared package"
         }
         return Texts(
             "package $pkg is not declared$note",

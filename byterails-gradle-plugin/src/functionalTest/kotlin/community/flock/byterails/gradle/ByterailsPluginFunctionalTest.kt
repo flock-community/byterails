@@ -120,6 +120,37 @@ class ByterailsPluginFunctionalTest {
     }
 
     @Test
+    fun `a declarative byterails dsl is found like a byterails kts and holds the same rules`() {
+        val dir = project(null, domain, infra, offending)
+        File(dir, "byterails.dsl").writeText(rules.trimIndent())
+        val result = runner(dir).buildAndFail()
+        assertTrue(result.output.contains("rule     exclusive(\"java.util\") in pkg(\"com.acme.infra\") at ${path(dir, "byterails.dsl")}:6"), result.output)
+        assertTrue(result.output.contains("byterails: 1 violation in 1 group, 3 classes, 2 packages"), result.output)
+
+        // The file is an input: a change of the rules runs the check again.
+        File(dir, "byterails.dsl").writeText(rules.trimIndent().replace("pkg(\"com.acme.domain\")", "pkg(\"com.acme.domain\") { exclusive(\"java.util\") }"))
+        val shared = runner(dir).build()
+        assertEquals(TaskOutcome.SUCCESS, shared.task(":byterailsCheck")?.outcome)
+    }
+
+    @Test
+    fun `Kotlin code in a byterails dsl fails the build and names the script variant`() {
+        val dir = project(null, domain)
+        File(dir, "byterails.dsl").writeText("val shared = \"java.lang\"\nbyterails { allow(shared) }\n")
+        val result = runner(dir).buildAndFail()
+        assertTrue(result.output.contains("${path(dir, "byterails.dsl")}:1:1: 'val' is Kotlin code"), result.output)
+        assertTrue(result.output.contains("name the file byterails.kts to program in it"), result.output)
+    }
+
+    @Test
+    fun `a project with both a byterails kts and a byterails dsl is asked to keep one`() {
+        val dir = project(rules, domain)
+        File(dir, "byterails.dsl").writeText(rules.trimIndent())
+        val result = runner(dir).buildAndFail()
+        assertTrue(result.output.contains("holds both byterails.kts and byterails.dsl; keep one of them"), result.output)
+    }
+
+    @Test
     fun `violations that fail the build are logged as errors, so a quiet build still shows the cause`() {
         val dir = project(rules, domain, infra, offending)
         val failing = runner(dir, "--quiet").buildAndFail()

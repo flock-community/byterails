@@ -169,7 +169,7 @@ object ConsoleReporter {
         lines += header(ViolationKind.UNDECLARED_PACKAGE, if (single) packages[0].headline else "${packages.size} packages are not declared")
         lines += row(
             "fix",
-            if (single) packages[0].fix else "declare each with pkg(\"...\") in byterails.kts, or move its classes into a declared package; only declared packages may exist",
+            if (single) packages[0].fix else "declare each with pkg(\"...\") in the rules file, or move its classes into a declared package; only declared packages may exist",
         )
         val shown = packages.take(MAX_PACKAGES)
         val names = shown.map { it.packageName.ifEmpty { "(default)" } }

@@ -58,10 +58,18 @@ byterails {
         }
     }
 
-    // The definition in byterails-dsl and the loader in byterails-core.
+    // The reader of the declarative byterails.dsl: the same keywords on the same builders, without a compiler.
+    pkg("community.flock.byterails.declarative") {
+        allow("community.flock.byterails.model")
+        allow("community.flock.byterails.dsl")
+        allow("community.flock.byterails.rules")
+    }
+
+    // The script definition in byterails-dsl and the loaders in byterails-core.
     pkg("community.flock.byterails.script") {
         allow("community.flock.byterails.model")
         allow("community.flock.byterails.dsl")
+        allow("community.flock.byterails.declarative")
         allow("java.security")
         exclusive("kotlin.script")
     }
