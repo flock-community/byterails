@@ -300,4 +300,49 @@ class DeclarativeRulesTest {
         assertEquals("byterails.dsl:2: byterails { } appears twice; a rules file calls it once", twice.toString())
         assertNull(twice.column)
     }
+
+    @Test
+    fun `the schema is the keywords of the file, each with what stands in its block`() {
+        val schema = DeclarativeRules.schema()
+        val lines = schema.lines()
+        assertEquals("  \"root\": [\"byterails\"],", lines[1])
+        assertTrue("""    "byterails": { "block": ["allow", "deny", "pkg", "basePackage", "exported", "slice", "language", "layers", "layout"], "description": """ in schema, schema)
+        // A base rule set and a set that declares a package are not for slice { }
+        assertTrue("""    "slice": { "block": ["exported", "allow", "deny", "exclusive", "naming", "pkg", "layers"], "description": """ in schema, schema)
+        assertTrue("""    "flat": { "description": "The package itself only, without its sub-packages." }""" in schema, schema)
+        assertTrue("""    "layers": { "description": "The default rule set layers: a domain in every slice" }""" in schema, schema)
+        // Without rule sets it is the keywords alone
+        assertTrue("""    "slice": { "block": ["exported", "allow", "deny", "exclusive", "naming", "pkg"], "description": """ in DeclarativeRules.schema(emptyList()))
+    }
+
+    @Test
+    fun `the schema allows in a block what the file is read with there, and nothing else`() {
+        val schema = DeclarativeRules.schema()
+        val blocks = Regex(""""(\w+)": \{ "block": \[(.*?)]""").findAll(schema).associate { match ->
+            match.groupValues[1] to match.groupValues[2].split(", ").map { it.trim('"') }
+        }
+        val keywords = Regex("""^    "(\w+)": \{""", RegexOption.MULTILINE).findAll(schema).map { it.groupValues[1] }.toList()
+        val around = mapOf(
+            "byterails" to "byterails { %s }",
+            "slice" to "byterails { slice { %s } }",
+            "pkg" to "byterails { pkg(\"a\") { %s } }",
+            "basePackage" to "byterails { basePackage { %s } }",
+            "naming" to "byterails { pkg(\"a\") { naming { %s } } }",
+        )
+        assertEquals(around.keys, blocks.keys)
+        assertEquals(18, keywords.size)
+        val refusals = listOf("is not a keyword of", "does not belong in", "outside slice { }")
+        for ((block, text) in around) {
+            for (keyword in keywords - "byterails") {
+                val problems = try {
+                    DeclarativeRules.load(text.format("$keyword()"), "byterails.dsl")
+                    emptyList()
+                } catch (e: ConfigException) {
+                    e.problems.map { it.message }
+                }
+                val refused = problems.any { problem -> refusals.any { it in problem } }
+                assertEquals(keyword !in blocks.getValue(block), refused, "$keyword in $block: $problems")
+            }
+        }
+    }
 }

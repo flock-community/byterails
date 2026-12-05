@@ -107,6 +107,26 @@ class ByterailsPluginFunctionalTest {
     }
 
     @Test
+    fun `the schema of byterails dsl is written for the editor, and is back after it is removed`() {
+        val dir = project(rules, domain, infra)
+        val schema = File(dir, "build/dsl/byterails.json")
+        // Applying the plugin writes it: an IDE that imports the build runs no task of it
+        GradleRunner.create().withProjectDir(dir).withPluginClasspath().withArguments("help", "--configuration-cache").build()
+        val text = schema.readText()
+        assertTrue(text.startsWith("{\n  \"root\": [\"byterails\"],\n"), text)
+        assertTrue("\"hexagonalSpring\": { \"description\": " in text, text)
+
+        val first = runner(dir).build()
+        assertEquals(TaskOutcome.SUCCESS, first.task(":byterailsSchema")?.outcome)
+        schema.delete()
+        val second = runner(dir).build()
+        assertTrue(second.output.contains("Reusing configuration cache") || second.output.contains("Configuration cache entry reused"), second.output)
+        assertEquals(TaskOutcome.SUCCESS, second.task(":byterailsSchema")?.outcome)
+        assertEquals(text, schema.readText())
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir).build().task(":byterailsSchema")?.outcome)
+    }
+
+    @Test
     fun `a violation fails the build with the documented message`() {
         val dir = project(rules, domain, infra, offending)
         val result: BuildResult = runner(dir).buildAndFail()

@@ -227,8 +227,29 @@ for this syntax: it highlights the file, reports syntax errors while typing, and
 and folding of the `pkg` blocks. It comes as a VS Code extension, which claims every `.dsl` file,
 and as a jar, a Node.js script and native executables that speak the language server protocol over
 stdin and stdout, for IntelliJ IDEA with LSP4IJ, Neovim and any other editor with a client; its
-README has the setup for each. The server knows the syntax and not the keywords, so a misspelt
-keyword is found by the check, not by the editor.
+README has the setup for each.
+
+The server knows the syntax; the keywords it gets from a schema, and byterails brings its own. The
+plugins write it where the server looks for it, so the project holds no schema and has nothing to
+set up: a misspelt keyword, or one in a block where it does not belong, is an error while typing,
+and the keywords that fit at the cursor are completed, each with a line on what it does.
+
+| | The schema | Written |
+| --- | --- | --- |
+| Gradle | `build/dsl/byterails.json` | When the plugin is applied, so on every build and on the import of the build in an IDE, and by the `byterailsSchema` task, which `byterailsCheck` depends on. |
+| Maven | `target/dsl/byterails.json` | By the `check` goal, and by the `schema` goal for a build that has not checked yet: `mvn byterails:schema`. |
+| Command line | Where you say | `--schema <file>`, see [Command line and library](#command-line-and-library). |
+
+Each project with the plugin gets the file in its own build directory, and the root of the build
+gets it too, since that is where the root rules file is. The schema is that of the byterails version
+of the build, and it is back with the next build after a `clean`. An IDE that imports a Maven build
+does not run its goals, so there the schema comes with the first build.
+
+The base and default rule sets are keywords of the schema as well. With Maven those are the sets
+among the dependencies of the plugin, a set of your own included. The Gradle plugin writes the sets
+that byterails ships, so a build with a rule set of its own adds that keyword in a schema of the
+project: a copy of `build/dsl/byterails.json` as `.dsl/byterails.json` in the root, which the server
+takes before the one of the plugin.
 
 ## Slices
 
@@ -927,6 +948,10 @@ directory, against `byterails.kts` or `byterails.dsl` in the multi-module root d
 classes, violations fail the build, and the JSON report lands in `target/byterails/violations.json`.
 A module with `pom` packaging or without compiled classes is passed over.
 
+The goal also writes `target/dsl/byterails.json`, the schema with which an editor checks and completes
+a [`byterails.dsl`](#a-declarative-rules-file). The `schema` goal writes that file and checks
+nothing; it is bound to `initialize` when it is among the goals of the execution.
+
 | Parameter | Property | Default |
 | --- | --- | --- |
 | `<rulesFile>` | `byterails.rulesFile` | `byterails.kts` in the multi-module root directory, or `byterails.dsl` when that is the one there |
@@ -975,6 +1000,7 @@ java -cp <byterails-core, byterails-rules and their dependencies> community.floc
 | `--cache <dir>` | Where compiled rules files are kept, by content hash, so an unchanged file is not compiled again. |
 | `--report-only` | Print the violations and exit with 0. |
 | `--verbose`, `-v` | Print every reference and the rules in effect, and the stack trace behind an error. |
+| `--schema <file>` | Write the [schema of `byterails.dsl`](#a-declarative-rules-file) for the language server to that file, and check nothing. |
 | `--help`, `-h` | Print the usage. |
 
 The same rules can be built in code with the DSL and checked from a test:

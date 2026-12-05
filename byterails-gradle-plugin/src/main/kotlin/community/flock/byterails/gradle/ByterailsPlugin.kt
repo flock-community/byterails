@@ -65,6 +65,26 @@ class ByterailsPlugin : Plugin<Project> {
             task.scriptCacheDir.set(project.layout.buildDirectory.dir("byterails/script-cache"))
         }
 
+        // The schema of byterails.dsl, where the language server of dsl-lang looks for it: in this project, and
+        // in the root project, where the rules file of the build is. Written now, so that it is there once an
+        // IDE has imported the build, and by a task, so that it comes back after a clean.
+        val schema = schema()
+        val schemaPath = "$SCHEMA_DIRECTORY/$SCHEMA_FILE"
+        setOf(project, project.rootProject).forEach { target ->
+            try {
+                target.layout.buildDirectory.file(schemaPath).get().asFile.apply { parentFile.mkdirs() }.writeText(schema)
+            } catch (e: java.io.IOException) {
+                project.logger.debug("byterails: the schema of $DECLARATIVE_FILE is not written", e)
+            }
+        }
+        val writeSchema = project.tasks.register(SCHEMA_TASK, ByterailsSchemaTask::class.java) { task ->
+            task.group = "verification"
+            task.description = "Writes the schema of $DECLARATIVE_FILE, with which an editor checks and completes the file"
+            task.schema.set(schema)
+            task.schemaFile.set(project.layout.buildDirectory.file(schemaPath))
+        }
+        check.configure { it.dependsOn(writeSchema) }
+
         project.plugins.withType(JavaBasePlugin::class.java) {
             val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
             check.configure { task ->
@@ -104,6 +124,22 @@ class ByterailsPlugin : Plugin<Project> {
                 },
             )
         const val TOOL_CONFIGURATION = "byterails"
+
+        const val SCHEMA_TASK = "byterailsSchema"
+
+        /** The folder of the build directory that the language server reads the schemas of a project from. */
+        const val SCHEMA_DIRECTORY = "dsl"
+
+        /** The schema of `byterails.dsl`. */
+        const val SCHEMA_FILE = "byterails.json"
+
+        /**
+         * The schema the plugin comes with: the keywords of `byterails.dsl`, and the rule sets of
+         * `byterails-rules` of this version. The build of the plugin makes it from the reader of the file.
+         */
+        fun schema(): String =
+            ByterailsPlugin::class.java.getResourceAsStream("/community/flock/byterails/gradle/$SCHEMA_FILE")?.use { it.readBytes().toString(Charsets.UTF_8) }
+                ?: error("byterails plugin schema is missing from community/flock/byterails/gradle/$SCHEMA_FILE")
 
         /**
          * Every module of the build: each project that applies the plugin and names a module. Read when

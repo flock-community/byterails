@@ -46,6 +46,20 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+// The schema of byterails.dsl that the plugin writes for editors, made by the reader of the file itself.
+val schemaResources = layout.buildDirectory.dir("generated/schema")
+val generateSchema = tasks.register<JavaExec>("generateSchema") {
+    description = "Writes the schema of byterails.dsl that the plugin comes with"
+    classpath = byterailsTool
+    mainClass.set("community.flock.byterails.cli.Main")
+    args("--schema", schemaResources.get().file("community/flock/byterails/gradle/byterails.json").asFile.path)
+    outputs.dir(schemaResources)
+}
+
+sourceSets.main {
+    resources.srcDir(generateSchema.map { schemaResources.get() })
+}
+
 gradlePlugin {
     website.set("https://github.com/flock-community/byterails")
     vcsUrl.set("https://github.com/flock-community/byterails")

@@ -27,4 +27,10 @@ if (log.indexOf("uses OrderApi") >= 0) {
 if (!new File(basedir, "customers/target/byterails/violations.json").isFile()) {
     throw new RuntimeException("no JSON report written for customers");
 }
+// The schema of byterails.dsl is written in a module and in the root of the build, where the rules files are
+for (String schema : new String[] {"target/dsl/byterails.json", "customers/target/dsl/byterails.json"}) {
+    if (!new File(basedir, schema).isFile()) {
+        throw new RuntimeException("no schema written at " + schema);
+    }
+}
 return true;

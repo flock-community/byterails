@@ -4,6 +4,7 @@ import community.flock.byterails.analysis.ClassDirScanner
 import community.flock.byterails.analysis.SourceFiles
 import community.flock.byterails.check.CheckResult
 import community.flock.byterails.check.Checker
+import community.flock.byterails.declarative.DeclarativeRules
 import community.flock.byterails.model.ConfigException
 import community.flock.byterails.model.ConfigPhase
 import community.flock.byterails.model.ConfigProblem
@@ -176,6 +177,16 @@ object ByterailsRunner {
 
     /** The option that says whether the detail consumer reaches the user; informational. */
     const val VERBOSE = "verbose"
+
+    /** The name of the schema of `byterails.dsl`, for the folder in which the language server looks for it. */
+    const val SCHEMA_FILE = DeclarativeRules.SCHEMA_FILE
+
+    /**
+     * The schema of `byterails.dsl`, with which the language server of flock-community/dsl-lang checks and
+     * completes the file: its keywords and the rule sets on the classpath, see [DeclarativeRules.schema].
+     */
+    @JvmStatic
+    fun schema(): String = DeclarativeRules.schema()
 
     @JvmStatic
     fun run(

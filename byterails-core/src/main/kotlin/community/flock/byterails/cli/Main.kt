@@ -10,6 +10,9 @@ import kotlin.system.exitProcess
  * [--base-package com.acme] [--slices orders,customers] [--slice-pattern '{pkg}.{slice}'] [--base-rules kotlin] [--default-rules hexagonal] [--report build/byterails.json] [--cache build/byterails-cache]
  * [--report-only] [--verbose]`
  *
+ * `java -cp ... community.flock.byterails.cli.Main --schema build/dsl/byterails.json` writes the schema of `byterails.dsl`, with which the
+ * language server of flock-community/dsl-lang checks and completes the file, and checks nothing.
+ *
  * Exit status: 0 clean, 1 violations, 2 when the check could not run: a configuration or usage error, or an internal error.
  */
 object Main {
@@ -43,6 +46,12 @@ object Main {
                 "--slice-pattern" -> slicePattern = args.getOrNull(++i) ?: usage("--slice-pattern needs {slice}.{pkg} or {pkg}.{slice}")
                 "--base-rules" -> baseRules = (args.getOrNull(++i) ?: usage("--base-rules needs a comma-separated list")).split(',')
                 "--default-rules" -> defaultRules = (args.getOrNull(++i) ?: usage("--default-rules needs a comma-separated list")).split(',')
+                "--schema" -> {
+                    val file = File(args.getOrNull(++i) ?: usage("--schema needs a file")).absoluteFile
+                    file.parentFile?.mkdirs()
+                    file.writeText(ByterailsRunner.schema())
+                    exitProcess(0)
+                }
                 "--report-only" -> reportOnly = true
                 "--verbose", "-v" -> verbose = true
                 "--help", "-h" -> usage(null)
@@ -79,7 +88,8 @@ object Main {
         if (problem != null) System.err.println("byterails: $problem")
         System.err.println(
             "usage: byterails --rules <byterails.kts|byterails.dsl> --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--slice-pattern <{slice}.{pkg}|{pkg}.{slice}>] [--base-rules <a,b>] [--default-rules <a,b>] " +
-                "[--report <file>] [--cache <dir>] [--report-only] [--verbose]",
+                "[--report <file>] [--cache <dir>] [--report-only] [--verbose]\n" +
+                "       byterails --schema <byterails.json>",
         )
         exitProcess(2)
     }

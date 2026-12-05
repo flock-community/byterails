@@ -33,6 +33,8 @@ import java.util.Map;
  * Maven module that names a byterails {@code module} is checked against the root file plus the
  * rules files of every module in the reactor, which this goal finds through the other modules'
  * plugin configuration.
+ *
+ * <p>It also writes the schema of {@code byterails.dsl}, as the {@code schema} goal does.
  */
 @Mojo(name = "check", defaultPhase = LifecyclePhase.VERIFY, threadSafe = true)
 public class CheckMojo extends AbstractMojo {
@@ -163,6 +165,7 @@ public class CheckMojo extends AbstractMojo {
             getLog().info("byterails: skipped");
             return;
         }
+        SchemaMojo.write(project, session, getLog());
         if ("pom".equals(packaging)) {
             getLog().debug("byterails: nothing to check in a pom module");
             return;
