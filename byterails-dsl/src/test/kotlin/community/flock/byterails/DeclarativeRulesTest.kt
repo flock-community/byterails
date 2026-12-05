@@ -212,11 +212,14 @@ class DeclarativeRulesTest {
         assertEquals("byterails.dsl:2:5: 'for' $way", message("byterails {\n    for (name in names) allow(name)\n}"))
         assertEquals("byterails.dsl:1:19: the name 'shared' as an argument $way", message("byterails { allow(shared) }"))
         assertEquals("byterails.dsl:1:24: a string template $way", message("byterails { allow(\"com.\$company\") }"))
-        assertEquals("byterails.dsl:1:26: '+' after a string $way", message("byterails { allow(\"com.\" + \"acme\") }"))
+        assertEquals("byterails.dsl:1:19: 'Level.STRICT' as an argument $way", message("byterails { allow(Level.STRICT) }"))
+        assertEquals("byterails.dsl:1:13: 'System.exit(0)' $way", message("byterails { System.exit(0) }"))
+        // One error for a line of Kotlin code, and not the syntax errors of the same line with it
+        assertEquals("byterails.dsl:1:1: 'import' $way", message("import java.util.List\nbyterails { }"))
         assertEquals("byterails.dsl:1:29: '.' after a call $way", message("byterails { listOf(\"a\", \"b\").forEach { allow(it) } }"))
         assertEquals(
-            "byterails.dsl:1:22: expected a string in quotes instead of the number '3'; the arguments of a .dsl file are strings, and anything else needs a byterails.kts",
-            message("byterails { replicas(3) }"),
+            "byterails.dsl:1:19: expected a string in quotes instead of the number '3'; the arguments of a .dsl file are strings, and anything else needs a byterails.kts",
+            message("byterails { allow(3) }"),
         )
     }
 
@@ -234,9 +237,9 @@ class DeclarativeRulesTest {
         assertEquals(
             listOf(
                 "byterails: byterails.dsl does not compile",
-                "  byterails.dsl:3:14: missing ')' to end the arguments of the call",
+                "  byterails.dsl:3:15: missing ')' to end the arguments of the call",
                 "      allow(\"java.util\"",
-                "           ^",
+                "            ^",
             ),
             error.message!!.lines(),
         )
@@ -249,7 +252,31 @@ class DeclarativeRulesTest {
             "byterails.dsl:2:5: 'isolated' stands alone; a call takes arguments or a block, as in isolated(\"...\") or isolated { }",
             message("byterails {\n    isolated\n}"),
         )
+        assertEquals("byterails.dsl:1:20: \\u takes four hexadecimal digits", message("byterails { allow(\"\\u12\") }"))
+        assertEquals("byterails.dsl:2:1: missing '*/' to end the comment", message("byterails { }\n/* open /* nested */\nbyterails { }"))
+        assertEquals("byterails.dsl:2:5: unexpected a string; a statement is a call, such as allow(\"...\") or pkg(\"...\") { }", message("byterails {\n    \"kotlin\"\n}"))
         assertEquals("byterails.dsl:1:20: '\\d' is not an escape; write \\\\ for a backslash, or use a raw string between \"\"\"", message("byterails { allow(\"\\d\") }"))
+    }
+
+    @Test
+    fun `every syntax error is reported in one run, as the parser of dsl-lang words it`() {
+        val error = failure("byterails {\n    allow(\"com.\" + \"acme\")\n    deny(\"java.sql\"\n}")
+        assertEquals(ConfigPhase.COMPILE, error.phase)
+        assertEquals(
+            listOf(
+                "byterails.dsl:2:18: expected ',' or ')' before '+'",
+                "byterails.dsl:2:18: unexpected '+' in the arguments",
+                "byterails.dsl:3:10: missing ')' to end the arguments of the call",
+            ),
+            error.problems.map { it.toString() },
+        )
+    }
+
+    @Test
+    fun `a byte order mark and a closed nested comment are not part of the rules`() {
+        val ruleSet = load("\uFEFFbyterails { allow(\"kotlin\") }\n/* closed /* nested */ */")
+        assertEquals(listOf("allow(\"kotlin\")"), ruleSet.rootRules.map { it.text })
+        assertEquals(at(1), ruleSet.rootRules.single().location)
     }
 
     @Test

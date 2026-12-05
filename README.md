@@ -161,7 +161,7 @@ the same keywords, and the same text means the same rules in either.
 | --- | --- | --- |
 | What it is | A Kotlin script: dynamic. | A declaration: the calls and blocks of the DSL, and nothing else. |
 | Programming | Values, loops, functions of your own, anything Kotlin has. | None. The file can only declare rules. |
-| How it is loaded | Compiled and run by the Kotlin script host, and cached by content. | Read as it stands, without a compiler. |
+| How it is loaded | Compiled and run by the Kotlin script host, and cached by content. | Read as it stands, without a compiler, by the parser of the language server. |
 | Editor support | IntelliJ IDEA, through the script definition in `byterails-dsl`. | Any editor, through the language server of [flock-community/dsl-lang](https://github.com/flock-community/dsl-lang). |
 
 ```kotlin
@@ -191,6 +191,10 @@ there: `allow`, `deny`, `exclusive`, `pkg`, `basePackage`, `exported`, `slice`, 
 set is applied by its id, `kotlin()` or `hexagonalSpring()`, which is the keyword the shipped sets
 have in a script, and a rule set of your own on the classpath is applied the same way. In `slice { }`
 that is a set of slice packages only, such as `hexagonal()`.
+
+The file is parsed by [`community.flock.dsl:dsl-lang`](https://github.com/flock-community/dsl-lang#libraries),
+the library of the language server below, so the build reads it exactly as the editor does and
+reports the same syntax errors, every one of them in one run.
 
 Anything else is Kotlin code and fails the build, with the line, the column and the way out:
 
