@@ -18,4 +18,13 @@ for (String line : expected) {
 if (!new File(basedir, "target/byterails/violations.json").isFile()) {
     throw new RuntimeException("no JSON report written");
 }
+// The schema of byterails.dsl is written for the editor, also when the check fails
+File schema = new File(basedir, "target/dsl/byterails.json");
+if (!schema.isFile()) {
+    throw new RuntimeException("no schema of byterails.dsl written");
+}
+String schemaText = new String(Files.readAllBytes(schema.toPath()), "UTF-8");
+if (schemaText.indexOf("\"root\": [\"byterails\"]") < 0 || schemaText.indexOf("\"hexagonalSpring\": {") < 0) {
+    throw new RuntimeException("the schema does not hold the keywords and the rule sets: " + schemaText);
+}
 return true;

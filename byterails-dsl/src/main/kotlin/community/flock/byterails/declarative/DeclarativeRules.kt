@@ -69,7 +69,79 @@ object DeclarativeRules {
         return if (sourceLine != null || location == null || location.file != file) this else copy(sourceLine = lines.getOrNull(location.line - 1))
     }
 
+    /** The name of the schema, after the rules file it is for: the schema of `byterails.dsl` is `byterails.json`. */
+    const val SCHEMA_FILE = "byterails.json"
+
+    /**
+     * The keywords of a declarative rules file and where each of them stands, as a schema of the
+     * language server of flock-community/dsl-lang, which checks and completes a `byterails.dsl` with
+     * it. The plugins write it as `build/dsl/byterails.json` and `target/dsl/byterails.json`, where the
+     * server looks for it.
+     *
+     * It is made from what [load] reads, so the two cannot differ. A keyword of a schema means the same
+     * wherever it stands, so `pkg` takes its block in `slice { }` as it does in `byterails { }`.
+     *
+     * @param ruleSets the base and default rule sets a rules file can apply by their id; those on the classpath when not given.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun schema(ruleSets: List<PredefinedRuleSet> = PredefinedRuleSet.all): String {
+        val sets = ruleSets.filter { set -> Scope.entries.none { set.id in it.keywords } }.associateBy { it.id }
+        // What slice { } takes of the sets is what the reader takes there: a set with the packages of a slice and nothing else.
+        val inSlice = sets.values.filter { set -> set !is BaseRuleSet && set.build().let { it.rootRules.isEmpty() && it.packages.isEmpty() } }.map { it.id }
+        val setsIn = mapOf(Scope.BYTERAILS to sets.keys.toList(), Scope.SLICE to inSlice)
+        val names = (Scope.entries.flatMap { it.keywords } + sets.keys).distinct()
+        fun string(text: String) = buildString {
+            append('"')
+            text.forEach { c ->
+                when {
+                    c == '"' || c == '\\' -> append('\\').append(c)
+                    c == '\n' -> append("\\n")
+                    c < ' ' -> append("\\u").append(c.code.toString(16).padStart(4, '0'))
+                    else -> append(c)
+                }
+            }
+            append('"')
+        }
+        fun list(names: List<String>) = names.joinToString(", ", "[", "]") { string(it) }
+        val keywords = names.joinToString(",\n") { name ->
+            val block = BLOCKS[name]?.let { scope -> scope.keywords + setsIn[scope].orEmpty() }
+            val description = DESCRIPTIONS[name] ?: sets[name]?.let { "The ${it.kind} $name: ${it.description}" }
+            val fields = listOfNotNull(block?.let { "\"block\": ${list(it)}" }, description?.let { "\"description\": ${string(it)}" })
+            "    ${string(name)}: {${if (fields.isEmpty()) "" else fields.joinToString(", ", " ", " ")}}"
+        }
+        return "{\n  \"root\": ${list(Scope.FILE.keywords)},\n  \"keywords\": {\n$keywords\n  }\n}\n"
+    }
+
     private const val ROOT = "byterails"
+
+    /** The keywords that take a block, each with what stands in it. */
+    private val BLOCKS = mapOf(
+        "byterails" to Scope.BYTERAILS,
+        "slice" to Scope.SLICE,
+        "pkg" to Scope.PACKAGE,
+        "basePackage" to Scope.PACKAGE,
+        "naming" to Scope.NAMING,
+    )
+
+    /** What an editor shows with a keyword as it completes it. */
+    private val DESCRIPTIONS = mapOf(
+        "byterails" to "The rules of the project: the packages that may exist and what each of them may reference.",
+        "allow" to "Permits references to anything under a prefix: allow(\"org.slf4j\").",
+        "deny" to "Forbids references to anything under a prefix. Deny always wins over allow.",
+        "pkg" to "Declares that a package and its sub-packages may exist, with their own rules: pkg(\"domain\") { }.",
+        "basePackage" to "Declares the base package itself, the package every declaration is relative to.",
+        "exported" to "A package that every other module, or every other slice, may reference: exported(\"api\").",
+        "slice" to "The structure every slice of the application has.",
+        "exclusive" to "Permits a prefix here and forbids it in every package outside this subtree.",
+        "allowAnything" to "Permits references to anything at all, short of what the root block denies and what another package owns.",
+        "isolated" to "Inherits nothing: not the root block, not enclosing declarations.",
+        "flat" to "The package itself only, without its sub-packages.",
+        "naming" to "Constrains the simple names of the classes. A class passes when one pattern matches.",
+        "endsWith" to "A class name that ends with a suffix: endsWith(\"Controller\").",
+        "startsWith" to "A class name that starts with a prefix: startsWith(\"Abstract\").",
+        "matches" to "A class name that matches a regular expression: matches(\"[A-Z].*Port\").",
+    )
 }
 
 /** Where a call stands, which decides the keywords it can be. */
