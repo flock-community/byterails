@@ -25,6 +25,8 @@ dependencies {
     // The script definition: the annotation and the compilation configuration an IDE reads. Evaluating a script needs the host, which the core has.
     api(libs.kotlin.scripting.common)
     api(libs.kotlin.scripting.jvm)
+    // The parser of byterails.dsl: the library of the language server that checks the file in an editor
+    implementation(libs.dsl.lang)
 
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlin.scripting.jvm.host)

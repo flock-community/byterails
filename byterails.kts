@@ -63,6 +63,8 @@ byterails {
         allow("community.flock.byterails.model")
         allow("community.flock.byterails.dsl")
         allow("community.flock.byterails.rules")
+        // The parser of the file is the library of dsl-lang, and nothing else reads a file with it.
+        exclusive("community.flock.dsl.language")
     }
 
     // The script definition in byterails-dsl and the loaders in byterails-core.

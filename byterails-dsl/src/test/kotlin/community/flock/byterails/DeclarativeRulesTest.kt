@@ -197,8 +197,8 @@ class DeclarativeRulesTest {
         )
         assertEquals(
             listOf(
-                "byterails.dsl:3:9: language() is a base rule set, which applies to every package; call it in byterails { }, outside slice { }",
-                "byterails.dsl:4:9: layout() declares more than the packages of a slice; call it in byterails { }, outside slice { }",
+                "byterails.dsl:3:9: 'language' is not allowed in 'slice'. Allowed here: exported, allow, deny, exclusive, naming, pkg, layers",
+                "byterails.dsl:4:9: 'layout' is not allowed in 'slice'. Allowed here: exported, allow, deny, exclusive, naming, pkg, layers",
             ),
             error.problems.map { it.toString() },
         )
@@ -212,11 +212,14 @@ class DeclarativeRulesTest {
         assertEquals("byterails.dsl:2:5: 'for' $way", message("byterails {\n    for (name in names) allow(name)\n}"))
         assertEquals("byterails.dsl:1:19: the name 'shared' as an argument $way", message("byterails { allow(shared) }"))
         assertEquals("byterails.dsl:1:24: a string template $way", message("byterails { allow(\"com.\$company\") }"))
-        assertEquals("byterails.dsl:1:26: '+' after a string $way", message("byterails { allow(\"com.\" + \"acme\") }"))
+        assertEquals("byterails.dsl:1:19: 'Level.STRICT' as an argument $way", message("byterails { allow(Level.STRICT) }"))
+        assertEquals("byterails.dsl:1:13: 'System.exit(0)' $way", message("byterails { System.exit(0) }"))
+        // One error for a line of Kotlin code, and not the syntax errors of the same line with it
+        assertEquals("byterails.dsl:1:1: 'import' $way", message("import java.util.List\nbyterails { }"))
         assertEquals("byterails.dsl:1:29: '.' after a call $way", message("byterails { listOf(\"a\", \"b\").forEach { allow(it) } }"))
         assertEquals(
-            "byterails.dsl:1:22: expected a string in quotes instead of the number '3'; the arguments of a .dsl file are strings, and anything else needs a byterails.kts",
-            message("byterails { replicas(3) }"),
+            "byterails.dsl:1:19: expected a string in quotes instead of the number '3'; the arguments of a .dsl file are strings, and anything else needs a byterails.kts",
+            message("byterails { allow(3) }"),
         )
     }
 
@@ -234,9 +237,9 @@ class DeclarativeRulesTest {
         assertEquals(
             listOf(
                 "byterails: byterails.dsl does not compile",
-                "  byterails.dsl:3:14: missing ')' to end the arguments of the call",
+                "  byterails.dsl:3:15: missing ')' to end the arguments of the call",
                 "      allow(\"java.util\"",
-                "           ^",
+                "            ^",
             ),
             error.message!!.lines(),
         )
@@ -246,14 +249,38 @@ class DeclarativeRulesTest {
         assertEquals("byterails.dsl:3:1: unexpected '}': there is no '{' that it closes", message("byterails {\n}\n}"))
         assertEquals("byterails.dsl:1:29: expected a line break or ';' before 'deny'", message("byterails { allow(\"kotlin\") deny(\"java.sql\") }"))
         assertEquals(
-            "byterails.dsl:2:5: 'isolated' stands alone; a call takes arguments or a block, as in isolated(\"...\") or isolated { }",
-            message("byterails {\n    isolated\n}"),
+            "byterails.dsl:3:9: 'isolated' stands alone; a call takes arguments or a block, as in isolated(\"...\") or isolated { }",
+            message("byterails {\n    pkg(\"a\") {\n        isolated\n    }\n}"),
         )
+        assertEquals("byterails.dsl:1:20: \\u takes four hexadecimal digits", message("byterails { allow(\"\\u12\") }"))
+        assertEquals("byterails.dsl:2:1: missing '*/' to end the comment", message("byterails { }\n/* open /* nested */\nbyterails { }"))
+        assertEquals("byterails.dsl:2:5: expected a keyword. Allowed here: allow, deny, pkg, basePackage, exported, slice, language, layers, layout", message("byterails {\n    \"kotlin\"\n}"))
         assertEquals("byterails.dsl:1:20: '\\d' is not an escape; write \\\\ for a backslash, or use a raw string between \"\"\"", message("byterails { allow(\"\\d\") }"))
     }
 
     @Test
-    fun `a call that is no keyword where it stands is reported, all of them in one run`() {
+    fun `every syntax error is reported in one run, as the parser of dsl-lang words it`() {
+        val error = failure("byterails {\n    allow(\"com.\" + \"acme\")\n    deny(\"java.sql\"\n}")
+        assertEquals(ConfigPhase.COMPILE, error.phase)
+        assertEquals(
+            listOf(
+                "byterails.dsl:2:18: expected ',' or ')' before '+'",
+                "byterails.dsl:2:18: unexpected '+' in the arguments",
+                "byterails.dsl:3:10: missing ')' to end the arguments of the call",
+            ),
+            error.problems.map { it.toString() },
+        )
+    }
+
+    @Test
+    fun `a byte order mark and a closed nested comment are not part of the rules`() {
+        val ruleSet = load("\uFEFFbyterails { allow(\"kotlin\") }\n/* closed /* nested */ */")
+        assertEquals(listOf("allow(\"kotlin\")"), ruleSet.rootRules.map { it.text })
+        assertEquals(at(1), ruleSet.rootRules.single().location)
+    }
+
+    @Test
+    fun `a call that is no keyword where it stands is reported as the schema checker of dsl-lang words it, all of them in one run`() {
         val error = failure(
             """
             allow("kotlin")
@@ -275,15 +302,15 @@ class DeclarativeRulesTest {
         assertEquals(ConfigPhase.COMPILE, error.phase)
         assertEquals(
             listOf(
-                "byterails.dsl:1:1: 'allow' stands outside byterails { }; a rules file holds one byterails { ... } block with everything in it",
-                "byterails.dsl:3:5: 'alow' is not a keyword of byterails { }; did you mean 'allow'?",
-                "byterails.dsl:4:5: 'exclusive' does not belong in byterails { }; it goes in slice { } or a pkg or basePackage block",
-                "byterails.dsl:5:5: 'println' is not a keyword of byterails { }, which takes allow, deny, pkg, basePackage, exported, slice, language, layers, layout; a function of your own needs a byterails.kts",
-                "byterails.dsl:7:9: 'pkg' does not belong in a pkg or basePackage block; it goes in byterails { } or slice { }",
-                "byterails.dsl:8:9: flat takes no arguments and no block; write flat()",
+                "byterails.dsl:1:1: 'allow' is not allowed at the top of the file. Allowed here: byterails",
+                "byterails.dsl:3:5: unknown keyword 'alow'. Allowed here: allow, deny, pkg, basePackage, exported, slice, language, layers, layout",
+                "byterails.dsl:4:5: 'exclusive' is not allowed in 'byterails'. Allowed here: allow, deny, pkg, basePackage, exported, slice, language, layers, layout",
+                "byterails.dsl:5:5: unknown keyword 'println'. Allowed here: allow, deny, pkg, basePackage, exported, slice, language, layers, layout",
+                "byterails.dsl:7:9: 'pkg' is not allowed in 'pkg'. Allowed here: allow, deny, exclusive, allowAnything, isolated, flat, naming",
+                "byterails.dsl:8:14: 'flat' does not take a block",
                 "byterails.dsl:9:9: allow takes one string, as in allow(\"...\"); write a line for each",
                 "byterails.dsl:10:15: allow has no parameter 'name'; its string is named 'prefix'",
-                "byterails.dsl:11:18: endsWith takes no block; write endsWith(\"...\")",
+                "byterails.dsl:11:32: 'endsWith' does not take a block",
                 "byterails.dsl:13:5: slice takes a block and no arguments; write slice { }",
             ),
             error.problems.map { it.toString() },
@@ -331,7 +358,7 @@ class DeclarativeRulesTest {
         )
         assertEquals(around.keys, blocks.keys)
         assertEquals(18, keywords.size)
-        val refusals = listOf("is not a keyword of", "does not belong in", "outside slice { }")
+        val refusals = listOf("unknown keyword", "is not allowed in")
         for ((block, text) in around) {
             for (keyword in keywords - "byterails") {
                 val problems = try {

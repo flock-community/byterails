@@ -1,9 +1,11 @@
 [versions]
-kotlin = "2.3.21"
+kotlin = "2.5.0"
 asm = "9.10.1"
 junit = "5.14.4"
+dsl-lang = "0.0.6"
 
 [libraries]
+dsl-lang = { module = "community.flock.dsl:dsl-lang", version.ref = "dsl-lang" }
 asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
 kotlin-scripting-common = { module = "org.jetbrains.kotlin:kotlin-scripting-common", version.ref = "kotlin" }
 kotlin-scripting-jvm = { module = "org.jetbrains.kotlin:kotlin-scripting-jvm", version.ref = "kotlin" }

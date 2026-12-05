@@ -161,7 +161,7 @@ the same keywords, and the same text means the same rules in either.
 | --- | --- | --- |
 | What it is | A Kotlin script: dynamic. | A declaration: the calls and blocks of the DSL, and nothing else. |
 | Programming | Values, loops, functions of your own, anything Kotlin has. | None. The file can only declare rules. |
-| How it is loaded | Compiled and run by the Kotlin script host, and cached by content. | Read as it stands, without a compiler. |
+| How it is loaded | Compiled and run by the Kotlin script host, and cached by content. | Read as it stands, without a compiler, by the parser of the language server. |
 | Editor support | IntelliJ IDEA, through the script definition in `byterails-dsl`. | Any editor, through the language server of [flock-community/dsl-lang](https://github.com/flock-community/dsl-lang). |
 
 ```kotlin
@@ -192,6 +192,10 @@ set is applied by its id, `kotlin()` or `hexagonalSpring()`, which is the keywor
 have in a script, and a rule set of your own on the classpath is applied the same way. In `slice { }`
 that is a set of slice packages only, such as `hexagonal()`.
 
+The file is parsed by [`community.flock.dsl:dsl-lang`](https://github.com/flock-community/dsl-lang#libraries),
+the library of the language server below, so the build reads it exactly as the editor does and
+reports the same syntax errors, every one of them in one run.
+
 Anything else is Kotlin code and fails the build, with the line, the column and the way out:
 
 ```
@@ -201,17 +205,22 @@ byterails: /work/shop/byterails.dsl does not compile
       ^
 ```
 
-So does a call that is no keyword where it stands, every one of them in one run:
+So does a call that is no keyword where it stands, every one of them in one run. The library checks
+the file against the schema of byterails, the one the editor has, so the build refuses what the
+editor marks, in the same words:
 
 ```
 byterails: /work/shop/byterails.dsl does not compile
-  /work/shop/byterails.dsl:3:5: 'alow' is not a keyword of byterails { }; did you mean 'allow'?
+  /work/shop/byterails.dsl:3:5: unknown keyword 'alow'. Allowed here: allow, deny, pkg, basePackage, exported, slice, kotlin, java, hexagonal, hexagonalSpring
       alow("org.slf4j")
       ^
-  /work/shop/byterails.dsl:4:5: 'exclusive' does not belong in byterails { }; it goes in slice { } or a pkg or basePackage block
+  /work/shop/byterails.dsl:4:5: 'exclusive' is not allowed in 'byterails'. Allowed here: allow, deny, pkg, basePackage, exported, slice, kotlin, java, hexagonal, hexagonalSpring
       exclusive("org.jooq")
       ^
 ```
+
+What a keyword takes between its parentheses is not in a schema; byterails checks that itself, in
+the same run: `allow takes one string, as in allow("...")`.
 
 What the rules themselves get wrong, a malformed prefix or an allow that can never apply, is reported
 as for a script, and a violation names the file and the line the same way, `/work/shop/byterails.dsl:14`.
