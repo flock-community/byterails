@@ -1,17 +1,22 @@
 package community.flock.byterails.gradle
 
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.file.Directory
+import org.gradle.api.file.RegularFile
 import org.gradle.api.plugins.JavaBasePlugin
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSetContainer
+import java.io.File
 import java.util.Properties
 
 class ByterailsPlugin : Plugin<Project> {
 
     override fun apply(project: Project) {
         val extension = project.extensions.create("byterails", ByterailsExtension::class.java)
-        extension.rulesFile.convention(project.rootProject.layout.projectDirectory.file("byterails.kts"))
-        extension.moduleRulesFile.convention(project.layout.projectDirectory.file("byterails.kts"))
+        extension.rulesFile.convention(defaultRulesFile(project, project.rootProject.layout.projectDirectory))
+        extension.moduleRulesFile.convention(defaultRulesFile(project, project.layout.projectDirectory))
         extension.reportOnly.convention(
             project.providers.gradleProperty("byterails.reportOnly").map { it.equals("true", ignoreCase = true) }.orElse(false),
         )
@@ -40,7 +45,7 @@ class ByterailsPlugin : Plugin<Project> {
 
         val check = project.tasks.register(CHECK_TASK, ByterailsCheckTask::class.java) { task ->
             task.group = "verification"
-            task.description = "Checks the compiled main classes against byterails.kts"
+            task.description = "Checks the compiled main classes against the rules file, byterails.kts or byterails.dsl"
             // Absent file: only an error when no base or default rules stand in for it, which the runner reports.
             task.rulesFile.set(extension.rulesFile.filter { it.asFile.isFile })
             task.rulesFileConfigured.set(extension.rulesFile.map { it.asFile.path })
@@ -72,6 +77,32 @@ class ByterailsPlugin : Plugin<Project> {
 
     companion object {
         const val CHECK_TASK = "byterailsCheck"
+
+        /** The Kotlin script, in which a rules file can be programmed. */
+        const val SCRIPT_FILE = "byterails.kts"
+
+        /** The declarative file: the same language without the programming. */
+        const val DECLARATIVE_FILE = "byterails.dsl"
+
+        /**
+         * The rules file a directory holds when the build names none: `byterails.dsl` when that is the
+         * one there, otherwise `byterails.kts`, which may be absent. Both in one directory is an error,
+         * as nothing says which of them holds the rules.
+         */
+        fun defaultRulesFile(project: Project, directory: Directory): Provider<RegularFile> =
+            directory.file(
+                project.provider {
+                    val dir = directory.asFile
+                    val script = File(dir, SCRIPT_FILE).isFile
+                    val declarative = File(dir, DECLARATIVE_FILE).isFile
+                    if (script && declarative) {
+                        throw GradleException(
+                            "byterails: ${dir.absoluteFile.normalize().path} holds both $SCRIPT_FILE and $DECLARATIVE_FILE; keep one of them, or name the rules file in byterails { rulesFile } or byterails { moduleRulesFile }",
+                        )
+                    }
+                    if (declarative) DECLARATIVE_FILE else SCRIPT_FILE
+                },
+            )
         const val TOOL_CONFIGURATION = "byterails"
 
         /**

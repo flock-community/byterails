@@ -192,7 +192,7 @@ class ReportersTest {
         DeclarationRef("com.acme", "pkg(\"com.acme\")", SourceLocation("byterails.kts", 5), flat = true, isolated = false, ruleSet = null), null, "One.kt",
         "com.acme.stray.One lies in package com.acme.stray, which is not declared; pkg(\"com.acme\") at byterails.kts:5 is flat and covers no sub-packages",
         "package com.acme.stray is not declared; pkg(\"com.acme\") at byterails.kts:5 is flat and covers no sub-packages",
-        "declare it with pkg(\"com.acme.stray\") in byterails.kts, or move its classes into a declared package",
+        "declare it with pkg(\"com.acme.stray\") in the rules file, or move its classes into a declared package",
         source = SourceRef(1, SourceForm.PACKAGE, "com.acme.stray"),
     )
 
@@ -213,7 +213,7 @@ class ReportersTest {
         assertEquals(
             listOf(
                 "byterails: UNDECLARED   package com.acme.stray is not declared; pkg(\"com.acme\") at byterails.kts:5 is flat and covers no sub-packages",
-                "  fix      declare it with pkg(\"com.acme.stray\") in byterails.kts, or move its classes into a declared package",
+                "  fix      declare it with pkg(\"com.acme.stray\") in the rules file, or move its classes into a declared package",
                 "  com.acme.stray  2 classes  One.kt:1, Two.kt:1",
                 "",
                 "byterails: package com.acme.domain: 1 violation",
@@ -234,12 +234,12 @@ class ReportersTest {
             val name = "com.acme.p${i.toString().padStart(2, '0')}"
             stray.copy(
                 className = ClassName.fromDotted("$name.Thing"), sourceFile = "Thing.kt", declaration = if (i == 1) stray.declaration else null,
-                headline = "package $name is not declared", fix = "declare it with pkg(\"$name\") in byterails.kts, or move its classes into a declared package",
+                headline = "package $name is not declared", fix = "declare it with pkg(\"$name\") in the rules file, or move its classes into a declared package",
             )
         }
         val lines = ConsoleReporter.render(CheckResult(packages, 23, 23, emptyList()))
         assertEquals("byterails: UNDECLARED   23 packages are not declared", lines[0])
-        assertEquals("  fix      declare each with pkg(\"...\") in byterails.kts, or move its classes into a declared package; only declared packages may exist", lines[1])
+        assertEquals("  fix      declare each with pkg(\"...\") in the rules file, or move its classes into a declared package; only declared packages may exist", lines[1])
         assertEquals("  com.acme.p01  1 class  Thing.kt:1   under flat pkg(\"com.acme\") at byterails.kts:5, which covers no sub-packages", lines[2])
         assertEquals("  com.acme.p20  1 class  Thing.kt:1", lines[21])
         assertEquals("  ... and 3 more packages; --verbose lists every package and class", lines[22])

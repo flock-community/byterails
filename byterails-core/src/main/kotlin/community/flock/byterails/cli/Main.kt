@@ -78,7 +78,7 @@ object Main {
     private fun usage(problem: String?): Nothing {
         if (problem != null) System.err.println("byterails: $problem")
         System.err.println(
-            "usage: byterails --rules byterails.kts --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--slice-pattern <{slice}.{pkg}|{pkg}.{slice}>] [--base-rules <a,b>] [--default-rules <a,b>] " +
+            "usage: byterails --rules <byterails.kts|byterails.dsl> --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--slice-pattern <{slice}.{pkg}|{pkg}.{slice}>] [--base-rules <a,b>] [--default-rules <a,b>] " +
                 "[--report <file>] [--cache <dir>] [--report-only] [--verbose]",
         )
         exitProcess(2)

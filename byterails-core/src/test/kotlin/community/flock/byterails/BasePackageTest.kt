@@ -101,9 +101,9 @@ class BasePackageTest {
         )
         assertEquals("com.acme.domain uses com.acme.application, which no rule allows", domain[0].headline, "the sentence keeps the full name")
         val stray = checker.checkClass(cls("com.acme.stray.Thing")).single()
-        assertEquals("declare it with pkg(\"stray\") in byterails.kts, or move its classes into a declared package", stray.fix)
+        assertEquals("declare it with pkg(\"stray\") in the rules file, or move its classes into a declared package", stray.fix)
         val root = checker.checkClass(cls("com.acme.Main")).single()
-        assertEquals("declare it with basePackage { } in byterails.kts, or move its classes into a declared package", root.fix)
+        assertEquals("declare it with basePackage { } in the rules file, or move its classes into a declared package", root.fix)
     }
 
     @Test

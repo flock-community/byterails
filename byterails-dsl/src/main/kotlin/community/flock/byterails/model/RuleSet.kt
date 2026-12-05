@@ -5,11 +5,28 @@ data class SourceLocation(val file: String, val line: Int) {
     override fun toString(): String = "$file:$line"
 
     companion object {
-        /** The nearest script frame on the current stack, or null when the DSL is used from compiled code. */
+        /** The line a declarative rules file is at, which has no script frame to find it by. */
+        private val current = ThreadLocal<SourceLocation>()
+
+        /**
+         * The line being read of a declarative rules file, else the nearest script frame on the current
+         * stack, or null when the DSL is used from compiled code.
+         */
         fun capture(): SourceLocation? =
-            Thread.currentThread().stackTrace
+            current.get() ?: Thread.currentThread().stackTrace
                 .firstOrNull { it.fileName?.endsWith(".kts") == true }
                 ?.let { SourceLocation(it.fileName!!, it.lineNumber) }
+
+        /** Runs [block] with [location] as what [capture] answers, for a rules file that is read rather than run. */
+        internal fun <T> at(location: SourceLocation, block: () -> T): T {
+            val previous = current.get()
+            current.set(location)
+            try {
+                return block()
+            } finally {
+                if (previous == null) current.remove() else current.set(previous)
+            }
+        }
     }
 }
 

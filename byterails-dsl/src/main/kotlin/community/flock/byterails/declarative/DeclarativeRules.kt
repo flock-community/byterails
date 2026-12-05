@@ -1,0 +1,210 @@
+package community.flock.byterails.declarative
+
+import community.flock.byterails.dsl.ByterailsBuilder
+import community.flock.byterails.dsl.NamingBuilder
+import community.flock.byterails.dsl.PackageBuilder
+import community.flock.byterails.dsl.SliceBuilder
+import community.flock.byterails.model.ConfigException
+import community.flock.byterails.model.ConfigPhase
+import community.flock.byterails.model.ConfigProblem
+import community.flock.byterails.model.RuleSet
+import community.flock.byterails.model.Severity
+import community.flock.byterails.model.SourceLocation
+import community.flock.byterails.rules.BaseRuleSet
+import community.flock.byterails.rules.PredefinedRuleSet
+
+/**
+ * The declarative rules file, `byterails.dsl`: the language of `byterails.kts` without the
+ * programming. It holds the same `byterails { }` block with the same keywords, and is read rather
+ * than compiled and run, so it needs no Kotlin compiler, cannot do anything but declare rules, and
+ * any editor with the language server of flock-community/dsl-lang highlights and checks it.
+ *
+ * A file that is valid here is a valid `byterails.kts` with the same meaning. A base or default rule
+ * set is applied by its id, `kotlin()`, which is the keyword the shipped sets have in a script too.
+ */
+object DeclarativeRules {
+
+    /** What a declarative rules file ends in; any other rules file is a Kotlin script. */
+    const val EXTENSION = ".dsl"
+
+    fun isDeclarative(fileName: String): Boolean = fileName.endsWith(EXTENSION, ignoreCase = true)
+
+    /**
+     * @param text the content of the file.
+     * @param fileName how the file is named in locations and messages.
+     * @return the rule set, with what the DSL found wrong under [RuleSet.problems], as for a script.
+     * @throws ConfigException when the file cannot be read as rules: a syntax error, Kotlin code, a
+     *   keyword that does not exist where it stands or the wrong arguments for one, all with the line
+     *   and the column; and when it never holds `byterails { }`, or holds it twice.
+     */
+    fun load(text: String, fileName: String): RuleSet {
+        val lines = text.lines()
+        fun problem(position: Position, message: String) =
+            ConfigProblem(Severity.ERROR, message, SourceLocation(fileName, position.line), position.column, lines.getOrNull(position.line - 1))
+
+        val calls = try {
+            DslParser(text).parse()
+        } catch (e: DslSyntaxError) {
+            throw ConfigException(listOf(problem(e.position, e.message!!)), ConfigPhase.COMPILE)
+        }
+        val reader = Reader(fileName, ::problem)
+        val (roots, strays) = calls.partition { it.name == ROOT }
+        strays.forEach { reader.unknown(it, Scope.FILE) }
+        val ruleSets = roots.mapNotNull { root ->
+            if (!reader.blockOnly(root)) return@mapNotNull null
+            reader.at(root) { ByterailsBuilder().apply { reader.byterails(this, root.block.orEmpty()) }.build() }
+        }
+        if (reader.errors.isNotEmpty()) throw ConfigException(reader.errors, ConfigPhase.COMPILE)
+        if (roots.isEmpty()) throw ConfigException("the rules file $fileName never calls byterails { }; wrap the rules in byterails { ... }")
+        if (roots.size > 1) {
+            val second = roots[1].position
+            throw ConfigException(listOf(problem(second, "byterails { } appears twice; a rules file calls it once").copy(column = null)))
+        }
+        val ruleSet = ruleSets.single()
+        return ruleSet.copy(problems = ruleSet.problems.map { it.withSource(lines, fileName) })
+    }
+
+    private fun ConfigProblem.withSource(lines: List<String>, file: String): ConfigProblem {
+        val location = location
+        return if (sourceLine != null || location == null || location.file != file) this else copy(sourceLine = lines.getOrNull(location.line - 1))
+    }
+
+    private const val ROOT = "byterails"
+}
+
+/** Where a call stands, which decides the keywords it can be. */
+private enum class Scope(val text: String, val keywords: List<String>) {
+    FILE("the top of the file", listOf("byterails")),
+    BYTERAILS("byterails { }", listOf("allow", "deny", "pkg", "basePackage", "exported", "slice")),
+    SLICE("slice { }", listOf("exported", "allow", "deny", "exclusive", "naming", "pkg")),
+    PACKAGE("a pkg or basePackage block", listOf("allow", "deny", "exclusive", "allowAnything", "isolated", "flat", "naming")),
+    NAMING("naming { }", listOf("endsWith", "startsWith", "matches")),
+}
+
+/**
+ * Turns the calls of a file into calls on the builders a script would use, each with the line it
+ * stands on as its location, so a rule set read from a `.dsl` file is the one the same text builds
+ * as a script.
+ */
+private class Reader(private val fileName: String, private val problem: (Position, String) -> ConfigProblem) {
+
+    val errors = mutableListOf<ConfigProblem>()
+
+    fun <T> at(call: Call, block: () -> T): T = SourceLocation.at(SourceLocation(fileName, call.position.line), block)
+
+    fun byterails(builder: ByterailsBuilder, calls: List<Call>) = calls.forEach { call ->
+        at(call) {
+            when (call.name) {
+                "allow" -> string(call, "prefix")?.let { builder.allow(it) }
+                "deny" -> string(call, "prefix")?.let { builder.deny(it) }
+                "exported" -> string(call, "name")?.let { builder.exported(it) }
+                "pkg" -> string(call, "name", block = true)?.let { name -> builder.pkg(name) { pkg(this, call.block.orEmpty()) } }
+                "basePackage" -> if (noArguments(call)) builder.basePackage { pkg(this, call.block.orEmpty()) }
+                "slice" -> if (blockOnly(call)) builder.slice { slice(this, call.block.orEmpty()) }
+                else -> ruleSet(call, Scope.BYTERAILS)?.let { builder.include(it.build()) }
+            }
+        }
+    }
+
+    private fun slice(builder: SliceBuilder, calls: List<Call>) = calls.forEach { call ->
+        at(call) {
+            when (call.name) {
+                "exported" -> string(call, "name")?.let { builder.exported(it) }
+                "allow" -> string(call, "prefix")?.let { builder.allow(it) }
+                "deny" -> string(call, "prefix")?.let { builder.deny(it) }
+                "exclusive" -> string(call, "prefix")?.let { builder.exclusive(it) }
+                "naming" -> if (blockOnly(call)) builder.naming { naming(this, call.block.orEmpty()) }
+                "pkg" -> string(call, "name", block = true)?.let { name -> builder.pkg(name) { pkg(this, call.block.orEmpty()) } }
+                else -> ruleSet(call, Scope.SLICE)?.let { set ->
+                    val ruleSet = set.build()
+                    when {
+                        // SliceBuilder.include takes the slice packages of a set and nothing else of it.
+                        set is BaseRuleSet -> error(call, "${set.id}() is a base rule set, which applies to every package; call it in byterails { }, outside slice { }")
+                        ruleSet.rootRules.isNotEmpty() || ruleSet.packages.isNotEmpty() ->
+                            error(call, "${set.id}() declares more than the packages of a slice; call it in byterails { }, outside slice { }")
+                        else -> builder.include(ruleSet)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pkg(builder: PackageBuilder, calls: List<Call>) = calls.forEach { call ->
+        at(call) {
+            when (call.name) {
+                "allow" -> string(call, "prefix")?.let { builder.allow(it) }
+                "deny" -> string(call, "prefix")?.let { builder.deny(it) }
+                "exclusive" -> string(call, "prefix")?.let { builder.exclusive(it) }
+                "allowAnything" -> if (flag(call)) builder.allowAnything()
+                "isolated" -> if (flag(call)) builder.isolated()
+                "flat" -> if (flag(call)) builder.flat()
+                "naming" -> if (blockOnly(call)) builder.naming { naming(this, call.block.orEmpty()) }
+                else -> unknown(call, Scope.PACKAGE)
+            }
+        }
+    }
+
+    private fun naming(builder: NamingBuilder, calls: List<Call>) = calls.forEach { call ->
+        at(call) {
+            when (call.name) {
+                "endsWith" -> string(call, "suffix")?.let { builder.endsWith(it) }
+                "startsWith" -> string(call, "prefix")?.let { builder.startsWith(it) }
+                "matches" -> string(call, "pattern")?.let { builder.matches(it) }
+                else -> unknown(call, Scope.NAMING)
+            }
+        }
+    }
+
+    private fun error(call: Call, message: String) {
+        errors += problem(call.position, message)
+    }
+
+    /** The one string a keyword takes, by position or by the name of its [parameter]; null with an error when the call is something else. */
+    private fun string(call: Call, parameter: String, block: Boolean = false): String? {
+        val shape = "${call.name}(\"...\")" + if (block) ", with or without a block" else ""
+        val arguments = call.arguments.orEmpty()
+        val argument = arguments.singleOrNull()
+        return when {
+            argument == null -> null.also { error(call, "${call.name} takes one string, as in $shape" + if (arguments.size > 1) "; write a line for each" else "") }
+            argument.name != null && argument.name != parameter -> null.also { errors += problem(argument.position, "${call.name} has no parameter '${argument.name}'; its string is named '$parameter'") }
+            call.block != null && !block -> null.also { error(call, "${call.name} takes no block; write $shape") }
+            else -> argument.value
+        }
+    }
+
+    /** `flat()`: parentheses, nothing in them and no block. */
+    private fun flag(call: Call): Boolean =
+        (call.arguments != null && call.arguments.isEmpty() && call.block == null).also { if (!it) error(call, "${call.name} takes no arguments and no block; write ${call.name}()") }
+
+    /** `basePackage { }` or `basePackage()`. */
+    private fun noArguments(call: Call): Boolean =
+        call.arguments.isNullOrEmpty().also { if (!it) error(call, "${call.name} takes no arguments; write ${call.name} { }") }
+
+    /** `slice { }`: a block, and nothing between parentheses. */
+    fun blockOnly(call: Call): Boolean =
+        (call.arguments.isNullOrEmpty() && call.block != null).also { if (!it) error(call, "${call.name} takes a block and no arguments; write ${call.name} { }") }
+
+    /** The base or default rule set [call] applies by its id, or null with an error. */
+    private fun ruleSet(call: Call, scope: Scope): PredefinedRuleSet? {
+        val set = PredefinedRuleSet.all.firstOrNull { it.id == call.name } ?: return null.also { unknown(call, scope) }
+        return set.takeIf { flag(call) }
+    }
+
+    /** Reports a call that is no keyword where it stands: with where it does belong, the name that was meant, or what the block takes. */
+    fun unknown(call: Call, scope: Scope) {
+        val ruleSets = PredefinedRuleSet.all.map { it.id }
+        val elsewhere = Scope.entries.filter { it != scope && call.name in it.keywords }.map { it.text } +
+            listOfNotNull("byterails { }".takeIf { scope != Scope.BYTERAILS && call.name in ruleSets })
+        val known = scope.keywords + if (scope == Scope.BYTERAILS || scope == Scope.SLICE) ruleSets else emptyList()
+        val close = known.firstOrNull { it.equals(call.name, ignoreCase = true) || PredefinedRuleSet.distance(it.lowercase(), call.name.lowercase()) <= 2 }
+        error(
+            call,
+            when {
+                scope == Scope.FILE -> "'${call.name}' stands outside byterails { }; a rules file holds one byterails { ... } block with everything in it"
+                elsewhere.isNotEmpty() -> "'${call.name}' does not belong in ${scope.text}; it goes in ${elsewhere.joinToString(" or ")}"
+                close != null -> "'${call.name}' is not a keyword of ${scope.text}; did you mean '$close'?"
+                else -> "'${call.name}' is not a keyword of ${scope.text}, which takes ${known.joinToString(", ")}; a function of your own needs a byterails.kts"
+            },
+        )
+    }
+}

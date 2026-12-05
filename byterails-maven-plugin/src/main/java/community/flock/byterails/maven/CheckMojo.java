@@ -25,7 +25,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Checks the compiled classes of the module against {@code byterails.kts}.
+ * Checks the compiled classes of the module against the rules file: {@code byterails.kts}, a Kotlin
+ * script, or {@code byterails.dsl}, the same language as a declarative file.
  *
  * <p>Bound to {@code verify} by default. Every module of a multi-module build checks its own
  * classes against the rules file in the multi-module root, so nothing needs to be aggregated. A
@@ -41,10 +42,19 @@ public class CheckMojo extends AbstractMojo {
     /** How a Maven build turns verbose output on, named in the lines that say what was left out. */
     static final String VERBOSE_SWITCH = "-Dbyterails.verbose=true";
 
+    /** The Kotlin script, in which a rules file can be programmed. */
+    static final String SCRIPT_FILE = "byterails.kts";
+
+    /** The declarative file: the same language without the programming. */
+    static final String DECLARATIVE_FILE = "byterails.dsl";
+
     static final String ISSUES = "https://github.com/flock-community/byterails/issues";
 
-    /** The rules file. Defaults to {@code byterails.kts} in the multi-module root directory. */
-    @Parameter(property = "byterails.rulesFile", defaultValue = "${maven.multiModuleProjectDirectory}/byterails.kts")
+    /**
+     * The rules file: a Kotlin script, or a declarative file when its name ends in {@code .dsl}. Defaults to
+     * {@code byterails.kts} in the multi-module root directory, or {@code byterails.dsl} when that is the one there.
+     */
+    @Parameter(property = "byterails.rulesFile")
     private File rulesFile;
 
     /** The compiled main classes of this module. */
@@ -105,9 +115,9 @@ public class CheckMojo extends AbstractMojo {
 
     /**
      * The rules file of this byterails module, relative to the module. Defaults to {@code byterails.kts}
-     * in the module's directory and may be absent. Ignored without {@code module}.
+     * or {@code byterails.dsl} in the module's directory and may be absent. Ignored without {@code module}.
      */
-    @Parameter(property = "byterails.moduleRulesFile", defaultValue = "${project.basedir}/byterails.kts")
+    @Parameter(property = "byterails.moduleRulesFile")
     private File moduleRulesFile;
 
     /** When true, violations are printed and the build stays green. */
@@ -161,6 +171,8 @@ public class CheckMojo extends AbstractMojo {
             getLog().info("byterails: no compiled classes in " + fullPath(classesDirectory) + ", nothing to check");
             return;
         }
+        if (rulesFile == null) rulesFile = defaultRulesFile(multiModuleProjectDirectory != null ? multiModuleProjectDirectory : project.getBasedir());
+        if (moduleRulesFile == null) moduleRulesFile = defaultRulesFile(project.getBasedir());
         String currentModule = module == null || module.trim().isEmpty() ? null : module.trim();
         List<Map<String, Object>> modules = modules(currentModule);
         boolean hasDefaults = (defaultRules != null && !defaultRules.isEmpty()) || (baseRules != null && !baseRules.isEmpty());
@@ -243,6 +255,21 @@ public class CheckMojo extends AbstractMojo {
         lines.clear();
     }
 
+    /**
+     * The rules file a directory holds when the build names none: {@code byterails.dsl} when that is the one
+     * there, otherwise {@code byterails.kts}, which may be absent. Both in one directory is an error, as
+     * nothing says which of them holds the rules.
+     */
+    static File defaultRulesFile(File directory) throws MojoFailureException {
+        File script = new File(directory, SCRIPT_FILE);
+        File declarative = new File(directory, DECLARATIVE_FILE);
+        if (script.isFile() && declarative.isFile()) {
+            throw new MojoFailureException("byterails: " + fullPath(directory) + " holds both " + SCRIPT_FILE + " and " + DECLARATIVE_FILE
+                    + "; keep one of them, or name the rules file in <rulesFile> or <moduleRulesFile>");
+        }
+        return declarative.isFile() ? declarative : script;
+    }
+
     /** A file as a console turns it into a link: its full path. */
     private static String fullPath(File file) {
         return file.toPath().toAbsolutePath().normalize().toString();
@@ -267,7 +294,7 @@ public class CheckMojo extends AbstractMojo {
      * with this module's own settings taken from the parameters so that properties apply to it. Runs
      * that select part of the reactor still see every module, because the whole reactor is loaded.
      */
-    private List<Map<String, Object>> modules(String currentModule) {
+    private List<Map<String, Object>> modules(String currentModule) throws MojoFailureException {
         List<Map<String, Object>> result = new ArrayList<>();
         boolean currentSeen = false;
         for (MavenProject candidate : reactor()) {
@@ -282,7 +309,7 @@ public class CheckMojo extends AbstractMojo {
             String name = value(configuration, "module");
             if (name == null || name.trim().isEmpty()) continue;
             String file = value(configuration, "moduleRulesFile");
-            File rules = file == null ? new File(candidate.getBasedir(), "byterails.kts") : new File(file);
+            File rules = file == null ? defaultRulesFile(candidate.getBasedir()) : new File(file);
             result.add(module(name.trim(), rules, list(configuration, "slices"), value(configuration, "slicePattern"),
                     list(configuration, "defaultRules"), list(configuration, "baseRules")));
         }
