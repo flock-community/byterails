@@ -40,7 +40,7 @@ class DeclarativeKeywordsTest {
     fun `a set that declares more than slice packages has no keyword in a slice block, as in a script`() {
         val error = assertFailsWith<ConfigException> { DeclarativeRules.load("byterails {\n    slice { hexagonalSpring() }\n}", "byterails.dsl") }
         assertEquals(
-            "byterails.dsl:2:13: hexagonalSpring() declares more than the packages of a slice; call it in byterails { }, outside slice { }",
+            "byterails.dsl:2:13: 'hexagonalSpring' is not allowed in 'slice'. Allowed here: exported, allow, deny, exclusive, naming, pkg, hexagonal",
             error.problems.single().toString(),
         )
     }

@@ -22,6 +22,8 @@ import community.flock.dsl.language.DslPosition
 import community.flock.dsl.language.DslQualified
 import community.flock.dsl.language.DslString
 import community.flock.dsl.language.DslValue
+import community.flock.dsl.language.schema.Keyword
+import community.flock.dsl.language.schema.Schema
 
 /**
  * The declarative rules file, `byterails.dsl`: the language of `byterails.kts` without the
@@ -30,11 +32,12 @@ import community.flock.dsl.language.DslValue
  * any editor with the language server of flock-community/dsl-lang highlights and checks it.
  *
  * The file is parsed by the library of that language server, `community.flock.dsl:dsl-lang`, so it
- * is read here exactly as the editor reads it. That gives the calls, their arguments and their
- * blocks, and the syntax errors; which calls are keywords, and what each of them takes, is decided
- * here. The parser reads any DSL in the syntax of Kotlin, so it takes more than rules are made of:
- * what is left of that is Kotlin code, and reported as such, since a file that needs it is a
- * `byterails.kts`.
+ * is read here exactly as the editor reads it. It checks the file against the [schema] as well, the
+ * one the editor has: a call that is no keyword, or that stands in a block where it does not belong,
+ * is an error of the library, in the words of the editor. What a keyword takes between its
+ * parentheses is not in a schema, and is checked here. The parser reads any DSL in the syntax of
+ * Kotlin, so it takes more than rules are made of: what is left of that is Kotlin code, and reported
+ * as such, since a file that needs it is a `byterails.kts`.
  *
  * A file that is valid here is a valid `byterails.kts` with the same meaning. A base or default rule
  * set is applied by its id, `kotlin()`, which is the keyword the shipped sets have in a script too.
@@ -61,18 +64,21 @@ object DeclarativeRules {
         fun problem(position: DslPosition, message: String) =
             ConfigProblem(Severity.ERROR, message, SourceLocation(fileName, position.line), position.column, lines.getOrNull(position.line - 1))
 
-        val file = Dsl.parse(content)
+        val file = Dsl.parse(content, keywords(PredefinedRuleSet.all))
         val unreadable = unreadable(file)
         if (unreadable.isNotEmpty()) throw ConfigException(unreadable.map { (position, message) -> problem(position, message) }, ConfigPhase.COMPILE)
 
-        val reader = Reader(fileName, ::problem)
-        val (roots, strays) = reader.calls(file.statements).partition { it.name == ROOT }
-        strays.forEach { reader.unknown(it, Scope.FILE) }
+        // What the schema does not allow, and what the keywords it does allow do not take: all of it in one run
+        val misplaced = file.problems.filterNot { it.isSyntax }.map { it.range.start to it.message.replaceFirstChar(Char::lowercase) }
+        val reader = Reader(fileName, ::problem, misplaced.map { it.first.offset }.toSet())
+        val roots = reader.calls(file.statements).filter { it.name == ROOT }
         val ruleSets = roots.mapNotNull { root ->
             if (!reader.blockOnly(root)) return@mapNotNull null
             reader.at(root) { ByterailsBuilder().apply { reader.byterails(this, root) }.build() }
         }
-        if (reader.errors.isNotEmpty()) throw ConfigException(reader.errors, ConfigPhase.COMPILE)
+        val errors = (misplaced.map { (position, message) -> problem(position, message) } + reader.errors)
+            .sortedWith(compareBy<ConfigProblem> { it.location?.line }.thenBy { it.column })
+        if (errors.isNotEmpty()) throw ConfigException(errors, ConfigPhase.COMPILE)
         if (roots.isEmpty()) throw ConfigException("the rules file $fileName never calls byterails { }; wrap the rules in byterails { ... }")
         if (roots.size > 1) {
             val second = roots[1].range.start
@@ -109,7 +115,7 @@ object DeclarativeRules {
         visit(file.statements)
         val perLine = kotlin.distinctBy { it.first.line }
         val lines = perLine.map { it.first.line }.toSet()
-        val syntax = file.problems.filter { it.range.start.line !in lines }.map { it.range.start to it.message.replaceFirstChar(Char::lowercase) }
+        val syntax = file.problems.filter { it.isSyntax && it.range.start.line !in lines }.map { it.range.start to it.message.replaceFirstChar(Char::lowercase) }
         return (perLine + syntax + listOfNotNull(openComment(file))).sortedBy { it.first.offset }
     }
 
@@ -160,11 +166,7 @@ object DeclarativeRules {
     @JvmStatic
     @JvmOverloads
     fun schema(ruleSets: List<PredefinedRuleSet> = PredefinedRuleSet.all): String {
-        val sets = ruleSets.filter { set -> Scope.entries.none { set.id in it.keywords } }.associateBy { it.id }
-        // What slice { } takes of the sets is what the reader takes there: a set with the packages of a slice and nothing else.
-        val inSlice = sets.values.filter { set -> set !is BaseRuleSet && set.build().let { it.rootRules.isEmpty() && it.packages.isEmpty() } }.map { it.id }
-        val setsIn = mapOf(Scope.BYTERAILS to sets.keys.toList(), Scope.SLICE to inSlice)
-        val names = (Scope.entries.flatMap { it.keywords } + sets.keys).distinct()
+        val schema = keywords(ruleSets)
         fun string(text: String) = buildString {
             append('"')
             text.forEach { c ->
@@ -178,13 +180,33 @@ object DeclarativeRules {
             append('"')
         }
         fun list(names: List<String>) = names.joinToString(", ", "[", "]") { string(it) }
-        val keywords = names.joinToString(",\n") { name ->
-            val block = BLOCKS[name]?.let { scope -> scope.keywords + setsIn[scope].orEmpty() }
-            val description = DESCRIPTIONS[name] ?: sets[name]?.let { "The ${it.kind} $name: ${it.description}" }
-            val fields = listOfNotNull(block?.let { "\"block\": ${list(it)}" }, description?.let { "\"description\": ${string(it)}" })
-            "    ${string(name)}: {${if (fields.isEmpty()) "" else fields.joinToString(", ", " ", " ")}}"
+        val keywords = schema.keywords.values.joinToString(",\n") { keyword ->
+            val fields = listOfNotNull(keyword.block?.let { "\"block\": ${list(it)}" }, keyword.description?.let { "\"description\": ${string(it)}" })
+            "    ${string(keyword.name)}: {${if (fields.isEmpty()) "" else fields.joinToString(", ", " ", " ")}}"
         }
-        return "{\n  \"root\": ${list(Scope.FILE.keywords)},\n  \"keywords\": {\n$keywords\n  }\n}\n"
+        return "{\n  \"root\": ${list(schema.root)},\n  \"keywords\": {\n$keywords\n  }\n}\n"
+    }
+
+    /**
+     * The schema itself: what [load] has the library check a file against, and what [schema] writes
+     * for the editor.
+     */
+    private fun keywords(ruleSets: List<PredefinedRuleSet>): Schema {
+        val sets = ruleSets.filter { set -> Scope.entries.none { set.id in it.keywords } }.associateBy { it.id }
+        // SliceBuilder.include takes the slice packages of a set and nothing else of it, so slice { } takes a set with those alone.
+        val inSlice = sets.values.filter { set -> set !is BaseRuleSet && set.build().let { it.rootRules.isEmpty() && it.packages.isEmpty() } }.map { it.id }
+        val setsIn = mapOf(Scope.BYTERAILS to sets.keys.toList(), Scope.SLICE to inSlice)
+        val names = (Scope.entries.flatMap { it.keywords } + sets.keys).distinct()
+        return Schema(
+            Scope.FILE.keywords,
+            names.map { name ->
+                Keyword(
+                    name,
+                    BLOCKS[name]?.let { scope -> scope.keywords + setsIn[scope].orEmpty() },
+                    DESCRIPTIONS[name] ?: sets[name]?.let { "The ${it.kind} $name: ${it.description}" },
+                )
+            },
+        )
     }
 
     private const val ROOT = "byterails"
@@ -225,12 +247,12 @@ object DeclarativeRules {
 }
 
 /** Where a call stands, which decides the keywords it can be. */
-private enum class Scope(val text: String, val keywords: List<String>) {
-    FILE("the top of the file", listOf("byterails")),
-    BYTERAILS("byterails { }", listOf("allow", "deny", "pkg", "basePackage", "exported", "slice")),
-    SLICE("slice { }", listOf("exported", "allow", "deny", "exclusive", "naming", "pkg")),
-    PACKAGE("a pkg or basePackage block", listOf("allow", "deny", "exclusive", "allowAnything", "isolated", "flat", "naming")),
-    NAMING("naming { }", listOf("endsWith", "startsWith", "matches")),
+private enum class Scope(val keywords: List<String>) {
+    FILE(listOf("byterails")),
+    BYTERAILS(listOf("allow", "deny", "pkg", "basePackage", "exported", "slice")),
+    SLICE(listOf("exported", "allow", "deny", "exclusive", "naming", "pkg")),
+    PACKAGE(listOf("allow", "deny", "exclusive", "allowAnything", "isolated", "flat", "naming")),
+    NAMING(listOf("endsWith", "startsWith", "matches")),
 }
 
 /** For what Kotlin would take and a declarative file does not. */
@@ -250,22 +272,32 @@ private fun describe(value: DslValue): String = when (value) {
  * Turns the calls of a file into calls on the builders a script would use, each with the line it
  * stands on as its location, so a rule set read from a `.dsl` file is the one the same text builds
  * as a script.
+ *
+ * The file is checked against the schema before it comes here, so a call that is no keyword where
+ * it stands, and a block after a keyword that takes none, have their error already: those are
+ * passed over. What is checked here is what a schema does not say, the arguments of a keyword.
+ *
+ * @param misplaced the offsets of the statements the schema does not allow.
  */
-private class Reader(private val fileName: String, private val problem: (DslPosition, String) -> ConfigProblem) {
+private class Reader(private val fileName: String, private val problem: (DslPosition, String) -> ConfigProblem, private val misplaced: Set<Int>) {
 
     val errors = mutableListOf<ConfigProblem>()
 
     fun <T> at(call: DslCall, block: () -> T): T = SourceLocation.at(SourceLocation(fileName, call.range.start.line), block)
 
-    /** The statements that are calls, with an error for every other: the parser takes any value as a statement. */
+    /**
+     * The statements that are calls of a keyword. A keyword without parentheses or a block is a call
+     * to the parser and a keyword to the schema, and in Kotlin a name that calls nothing: an error here.
+     */
     fun calls(statements: List<DslValue>): List<DslCall> = statements.mapNotNull { statement ->
-        when (statement) {
-            is DslCall -> statement
-            is DslName -> null.also {
+        when {
+            // Not a keyword, or not one for this block: the schema does not allow it
+            statement !is DslCall || statement.range.start.offset in misplaced -> null
+            statement.block == null && !statement.source.endsWith(")") -> null.also {
                 val name = statement.name
                 error(statement, "'$name' stands alone; a call takes arguments or a block, as in $name(\"...\") or $name { }")
             }
-            else -> null.also { error(statement, "unexpected ${describe(statement)}; a statement is a call, such as allow(\"...\") or pkg(\"...\") { }") }
+            else -> statement
         }
     }
 
@@ -278,7 +310,7 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
                 "pkg" -> string(call, "name", block = true)?.let { name -> builder.pkg(name) { pkg(this, call) } }
                 "basePackage" -> if (noArguments(call)) builder.basePackage { pkg(this, call) }
                 "slice" -> if (blockOnly(call)) builder.slice { slice(this, call) }
-                else -> ruleSet(call, Scope.BYTERAILS)?.let { builder.include(it.build()) }
+                else -> ruleSet(call)?.let { builder.include(it.build()) }
             }
         }
     }
@@ -292,16 +324,7 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
                 "exclusive" -> string(call, "prefix")?.let { builder.exclusive(it) }
                 "naming" -> if (blockOnly(call)) builder.naming { naming(this, call) }
                 "pkg" -> string(call, "name", block = true)?.let { name -> builder.pkg(name) { pkg(this, call) } }
-                else -> ruleSet(call, Scope.SLICE)?.let { set ->
-                    val ruleSet = set.build()
-                    when {
-                        // SliceBuilder.include takes the slice packages of a set and nothing else of it.
-                        set is BaseRuleSet -> error(call, "${set.id}() is a base rule set, which applies to every package; call it in byterails { }, outside slice { }")
-                        ruleSet.rootRules.isNotEmpty() || ruleSet.packages.isNotEmpty() ->
-                            error(call, "${set.id}() declares more than the packages of a slice; call it in byterails { }, outside slice { }")
-                        else -> builder.include(ruleSet)
-                    }
-                }
+                else -> ruleSet(call)?.let { builder.include(it.build()) }
             }
         }
     }
@@ -316,7 +339,6 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
                 "isolated" -> if (flag(call)) builder.isolated()
                 "flat" -> if (flag(call)) builder.flat()
                 "naming" -> if (blockOnly(call)) builder.naming { naming(this, call) }
-                else -> unknown(call, Scope.PACKAGE)
             }
         }
     }
@@ -327,7 +349,6 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
                 "endsWith" -> string(call, "suffix")?.let { builder.endsWith(it) }
                 "startsWith" -> string(call, "prefix")?.let { builder.startsWith(it) }
                 "matches" -> string(call, "pattern")?.let { builder.matches(it) }
-                else -> unknown(call, Scope.NAMING)
             }
         }
     }
@@ -340,13 +361,14 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
 
     /** The one string a keyword takes, by position or by the name of its [parameter]; null with an error when the call is something else. */
     private fun string(call: DslCall, parameter: String, block: Boolean = false): String? {
-        val shape = "${call.name}(\"...\")" + if (block) ", with or without a block" else ""
+        val shape = "${call.name}(\"...\")"
         val argument = call.arguments.singleOrNull()
         return when {
             argument == null -> null.also { error(call, "${call.name} takes one string, as in $shape" + if (call.arguments.size > 1) "; write a line for each" else "") }
             argument.name != null && argument.name != parameter ->
                 null.also { error(argument.range.start, "${call.name} has no parameter '${argument.name}'; its string is named '$parameter'") }
-            call.block != null && !block -> null.also { error(call, "${call.name} takes no block; write $shape") }
+            // The schema has no block for it, so the library has the error
+            call.block != null && !block -> null
             else -> text(argument.value)
         }
     }
@@ -402,9 +424,11 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
         return DslPosition(start.offset + index, start.line + before.count { it == '\n' }, if (lineBreak < 0) start.column + index else index - lineBreak)
     }
 
-    /** `flat()`: nothing between the parentheses and no block. Without parentheses it is a name, not a call. */
-    private fun flag(call: DslCall): Boolean =
-        (call.arguments.isEmpty() && call.block == null).also { if (!it) error(call, "${call.name} takes no arguments and no block; write ${call.name}()") }
+    /** `flat()`: nothing between the parentheses. A block after it is an error of the schema, which has none for it. */
+    private fun flag(call: DslCall): Boolean {
+        if (call.arguments.isNotEmpty()) error(call, "${call.name} takes no arguments; write ${call.name}()")
+        return call.arguments.isEmpty() && call.block == null
+    }
 
     /** `basePackage { }` or `basePackage()`. */
     private fun noArguments(call: DslCall): Boolean =
@@ -414,29 +438,8 @@ private class Reader(private val fileName: String, private val problem: (DslPosi
     fun blockOnly(call: DslCall): Boolean =
         (call.arguments.isEmpty() && call.block != null).also { if (!it) error(call, "${call.name} takes a block and no arguments; write ${call.name} { }") }
 
-    /** The base or default rule set [call] applies by its id, or null with an error. */
-    private fun ruleSet(call: DslCall, scope: Scope): PredefinedRuleSet? {
-        val set = PredefinedRuleSet.all.firstOrNull { it.id == call.name } ?: return null.also { unknown(call, scope) }
-        return set.takeIf { flag(call) }
-    }
-
-    /** Reports a call that is no keyword where it stands: with where it does belong, the name that was meant, or what the block takes. */
-    fun unknown(call: DslCall, scope: Scope) {
-        val ruleSets = PredefinedRuleSet.all.map { it.id }
-        val elsewhere = Scope.entries.filter { it != scope && call.name in it.keywords }.map { it.text } +
-            listOfNotNull("byterails { }".takeIf { scope != Scope.BYTERAILS && call.name in ruleSets })
-        val known = scope.keywords + if (scope == Scope.BYTERAILS || scope == Scope.SLICE) ruleSets else emptyList()
-        val close = known.firstOrNull { it.equals(call.name, ignoreCase = true) || PredefinedRuleSet.distance(it.lowercase(), call.name.lowercase()) <= 2 }
-        error(
-            call,
-            when {
-                scope == Scope.FILE -> "'${call.name}' stands outside byterails { }; a rules file holds one byterails { ... } block with everything in it"
-                elsewhere.isNotEmpty() -> "'${call.name}' does not belong in ${scope.text}; it goes in ${elsewhere.joinToString(" or ")}"
-                close != null -> "'${call.name}' is not a keyword of ${scope.text}; did you mean '$close'?"
-                else -> "'${call.name}' is not a keyword of ${scope.text}, which takes ${known.joinToString(", ")}; a function of your own needs a byterails.kts"
-            },
-        )
-    }
+    /** The base or default rule set [call] applies by its id. The schema has a keyword for each of them. */
+    private fun ruleSet(call: DslCall): PredefinedRuleSet? = PredefinedRuleSet.all.firstOrNull { it.id == call.name }?.takeIf { flag(call) }
 
     private companion object {
         val HEX = Regex("[0-9a-fA-F]{4}")

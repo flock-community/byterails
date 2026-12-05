@@ -205,17 +205,22 @@ byterails: /work/shop/byterails.dsl does not compile
       ^
 ```
 
-So does a call that is no keyword where it stands, every one of them in one run:
+So does a call that is no keyword where it stands, every one of them in one run. The library checks
+the file against the schema of byterails, the one the editor has, so the build refuses what the
+editor marks, in the same words:
 
 ```
 byterails: /work/shop/byterails.dsl does not compile
-  /work/shop/byterails.dsl:3:5: 'alow' is not a keyword of byterails { }; did you mean 'allow'?
+  /work/shop/byterails.dsl:3:5: unknown keyword 'alow'. Allowed here: allow, deny, pkg, basePackage, exported, slice, kotlin, java, hexagonal, hexagonalSpring
       alow("org.slf4j")
       ^
-  /work/shop/byterails.dsl:4:5: 'exclusive' does not belong in byterails { }; it goes in slice { } or a pkg or basePackage block
+  /work/shop/byterails.dsl:4:5: 'exclusive' is not allowed in 'byterails'. Allowed here: allow, deny, pkg, basePackage, exported, slice, kotlin, java, hexagonal, hexagonalSpring
       exclusive("org.jooq")
       ^
 ```
+
+What a keyword takes between its parentheses is not in a schema; byterails checks that itself, in
+the same run: `allow takes one string, as in allow("...")`.
 
 What the rules themselves get wrong, a malformed prefix or an allow that can never apply, is reported
 as for a script, and a violation names the file and the line the same way, `/work/shop/byterails.dsl:14`.
