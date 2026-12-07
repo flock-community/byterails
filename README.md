@@ -219,8 +219,9 @@ byterails: /work/shop/byterails.dsl does not compile
       ^
 ```
 
-What a keyword takes between its parentheses is not in a schema; byterails checks that itself, in
-the same run: `allow takes one string, as in allow("...")`.
+What a keyword takes between its parentheses is in the schema as well, so the editor marks and
+completes it. In the build byterails checks that itself, in the same run, since it knows what of it
+is Kotlin code: `allow takes one string, as in allow("...")`.
 
 What the rules themselves get wrong, a malformed prefix or an allow that can never apply, is reported
 as for a script, and a violation names the file and the line the same way, `/work/shop/byterails.dsl:14`.
@@ -240,8 +241,9 @@ README has the setup for each.
 
 The server knows the syntax; the keywords it gets from a schema, and byterails brings its own. The
 plugins write it where the server looks for it, so the project holds no schema and has nothing to
-set up: a misspelt keyword, or one in a block where it does not belong, is an error while typing,
-and the keywords that fit at the cursor are completed, each with a line on what it does.
+set up: a misspelt keyword, one in a block where it does not belong, or one with the wrong
+arguments, is an error while typing, and the keywords that fit at the cursor are completed, each
+with its arguments and a line on what it does.
 
 | | The schema | Written |
 | --- | --- | --- |

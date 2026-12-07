@@ -334,12 +334,41 @@ class DeclarativeRulesTest {
         val lines = schema.lines()
         assertEquals("  \"root\": [\"byterails\"],", lines[1])
         assertTrue("""    "byterails": { "block": ["allow", "deny", "pkg", "basePackage", "exported", "slice", "language", "layers", "layout"], "description": """ in schema, schema)
+        assertTrue(""", "arguments": [{ "name": "prefix", "type": "string" }] }""" in lines.single { it.startsWith("""    "allow": """) }, schema)
+        assertTrue(""", "arguments": [{ "name": "name", "type": "string" }] }""" in lines.single { it.startsWith("""    "pkg": """) }, schema)
         // A base rule set and a set that declares a package are not for slice { }
         assertTrue("""    "slice": { "block": ["exported", "allow", "deny", "exclusive", "naming", "pkg", "layers"], "description": """ in schema, schema)
-        assertTrue("""    "flat": { "description": "The package itself only, without its sub-packages." }""" in schema, schema)
-        assertTrue("""    "layers": { "description": "The default rule set layers: a domain in every slice" }""" in schema, schema)
+        assertTrue("""    "flat": { "description": "The package itself only, without its sub-packages.", "arguments": [] }""" in schema, schema)
+        assertTrue("""    "layers": { "description": "The default rule set layers: a domain in every slice", "arguments": [] }""" in schema, schema)
         // Without rule sets it is the keywords alone
         assertTrue("""    "slice": { "block": ["exported", "allow", "deny", "exclusive", "naming", "pkg"], "description": """ in DeclarativeRules.schema(emptyList()))
+    }
+
+    @Test
+    fun `the schema names the arguments as the file is read with them`() {
+        val schema = DeclarativeRules.schema()
+        val arguments = Regex("""^    "(\w+)": \{.*"arguments": \[(.*)] }""", RegexOption.MULTILINE).findAll(schema).associate { match ->
+            match.groupValues[1] to Regex(""""name": "(\w+)"""").findAll(match.groupValues[2]).map { it.groupValues[1] }.toList()
+        }
+        assertEquals(18, arguments.size)
+        val around = mapOf(
+            "pkg" to "byterails { pkg(\"a\") { %s } }",
+            "slice" to "byterails { slice { %s } }",
+            "naming" to "byterails { pkg(\"a\") { naming { %s } } }",
+        )
+        val strings = arguments.filterValues { it.isNotEmpty() }
+        assertEquals(setOf("allow", "deny", "exclusive", "exported", "pkg", "endsWith", "startsWith", "matches"), strings.keys)
+        for ((keyword, names) in strings) {
+            val text = when (keyword) {
+                "exported", "pkg" -> around.getValue("slice")
+                "endsWith", "startsWith", "matches" -> around.getValue("naming")
+                else -> around.getValue("pkg")
+            }
+            val value = if (text == around.getValue("naming")) "Abc" else "abc"
+            // The name of the schema is the one the reader takes, and it takes no other
+            load(text.format("$keyword(${names.single()} = \"$value\")"))
+            assertTrue("has no parameter 'other'" in failure(text.format("$keyword(other = \"$value\")")).problems.single().message)
+        }
     }
 
     @Test
