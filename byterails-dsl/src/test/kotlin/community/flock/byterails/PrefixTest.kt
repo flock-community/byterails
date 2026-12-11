@@ -29,6 +29,14 @@ class PrefixTest {
     }
 
     @Test
+    fun `the Kotlin file class knows the class its file is named after`() {
+        assertEquals(listOf("com", "acme", "Application"), ClassName("com/acme/ApplicationKt").fileClassSegments)
+        assertEquals(listOf("com", "acme", "Application", "main", "1"), ClassName("com/acme/ApplicationKt\$main\$1").fileClassSegments)
+        assertEquals(null, ClassName("com/acme/Application").fileClassSegments)
+        assertEquals(null, ClassName("com/acme/Kt").fileClassSegments, "a class named Kt is not a file class")
+    }
+
+    @Test
     fun `package matching ignores the class name`() {
         assertTrue(Prefix.parse("com.acme").coversPackage("com.acme"))
         assertTrue(Prefix.parse("com.acme").coversPackage("com.acme.domain"))

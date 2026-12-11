@@ -257,7 +257,7 @@ object DeclarativeRules {
         "byterails" to "The rules of the project: the packages that may exist and what each of them may reference.",
         "allow" to "Permits references to anything under a prefix: allow(\"org.slf4j\").",
         "deny" to "Forbids references to anything under a prefix. Deny always wins over allow.",
-        "pkg" to "Declares that a package and its sub-packages may exist, with their own rules: pkg(\"domain\") { }.",
+        "pkg" to "Declares that a package and its sub-packages may exist, with their own rules: pkg(\"domain\") { }. A name that ends in a class, pkg(\"Application\") { }, gives that class, its nested classes and its Kotlin file class rules of their own.",
         "basePackage" to "Declares the base package itself, the package every declaration is relative to.",
         "exported" to "A package that every other module, or every other slice, may reference: exported(\"api\").",
         "slice" to "The structure every slice of the application has.",

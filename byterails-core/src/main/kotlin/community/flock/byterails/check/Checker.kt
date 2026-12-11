@@ -37,21 +37,70 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         val firstLines = HashMap<ClassName, Int>()
         var classCount = 0
         val packages = HashSet<String>()
+        val covering = HashSet<PackageDeclaration>()
         for (cls in classes) {
             classCount++
             packages += cls.name.packageName
+            resolved.declarationFor(cls.name)?.let { covering += it }
             cls.firstLine?.let { firstLines[cls.name] = it }
             found += checkClass(cls)
         }
         val violations = SourceLocator().locate(found, firstLines)
-        val packageRules = violations.map { it.className.packageName }.distinct().sorted()
-            .mapNotNull { packageName -> resolved.declarationFor(packageName)?.let { packageName to packageRules(it) } }
-            .toMap()
+        val packageRules = violations.mapNotNull { violation -> resolved.declarationFor(violation.className)?.let { rulesKey(violation.className, it) to it } }
+            .distinctBy { it.first }
+            .sortedBy { it.first }
+            .associate { (key, declaration) -> key to packageRules(declaration) }
         val missing = missingBaseRules(violations)
+        val misspelled = misspelled(covering)
         val reported = if (missing == null) violations else violations.map { if (isStandardLibraryUse(it)) it.copy(unlisted = true) else it }
         return CheckResult(
-            reported.sortedWith(ORDER), classCount, packages.size, warnings + listOfNotNull(missing) + misspelled(packages), ruleSet.module, packageRules,
+            reported.sortedWith(ORDER), classCount, packages.size,
+            warnings + listOfNotNull(missing) + misspelled.values + classNotFound(covering, misspelled.keys),
+            ruleSet.module, packageRules,
         )
+    }
+
+    /** What the verbose output lists the rules of [className] under: its package, or the declaration when that names the class. */
+    private fun rulesKey(className: ClassName, declaration: PackageDeclaration): String =
+        if (declaration.coversPackage(className.packageName)) className.packageName else declaration.name
+
+    /**
+     * The declarations the rules file wrote that hold no class, by where they were written: a line of the
+     * slice template stands for one declaration in every slice and holds no class when none of them does.
+     */
+    private fun empty(covering: Set<PackageDeclaration>): List<PackageDeclaration> =
+        resolved.declarations
+            .filter { it.role == DeclarationRole.PACKAGE && it.group == null && it.mergedFrom.isEmpty() }
+            .filter { it !in covering }
+
+    /**
+     * A warning for every declaration the rules file wrote whose last segment starts with a capital letter,
+     * so that it names a class, and that covers no class. Its rules reach nothing, which is how a misspelled
+     * or moved class looks. A package name that starts with a capital letter is reported too; that is rare
+     * enough to be worth a look. A line of the slice template is reported only when no slice has the class, and a
+     * declaration that [misspelled] reported already, one of [reported], is not reported again.
+     */
+    private fun classNotFound(covering: Set<PackageDeclaration>, reported: Set<PackageDeclaration>): List<ConfigProblem> {
+        val empty = empty(covering).toSet()
+        return resolved.declarations
+            .filter { it.role == DeclarationRole.PACKAGE && it.group == null && it.mergedFrom.isEmpty() && it.hasPackage }
+            .filter { it.prefix.segments.last().first().isUpperCase() }
+            // In a build with modules only the classes of one module are checked, so a class of another module is never found.
+            .filter { declaration -> ruleSet.modules.isEmpty() || ruleSet.modules.firstOrNull { it.prefix.covers(declaration.prefix) } == currentModule }
+            .groupBy { it.location ?: it.name }
+            .values
+            .filter { declarations -> declarations.all { it in empty } && declarations.none { it in reported } }
+            .map { declarations ->
+                val first = declarations.first()
+                val simple = first.prefix.segments.last()
+                ConfigProblem(
+                    Severity.WARNING,
+                    "${written(first, declarationRef(first))} names the class ${first.name}, which is not among the checked classes; " +
+                        "a declaration of a class covers that class, its nested classes and the Kotlin file class ${simple}Kt, " +
+                        "so correct the name, because the rules of this block do not reach any class",
+                    first.location,
+                )
+            }
     }
 
     /**
@@ -60,22 +109,21 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
      * a misspelled name is no error: it declares a new, empty package and the rules never reach the one
      * that was meant. A line of the slice template is reported once, for the first slice.
      */
-    private fun misspelled(packages: Set<String>): List<ConfigProblem> {
+    private fun misspelled(covering: Set<PackageDeclaration>): Map<PackageDeclaration, ConfigProblem> {
         val seen = HashSet<Any>()
-        return resolved.declarations
-            .filter { it.role == DeclarationRole.PACKAGE && it.group == null && it.mergedFrom.isEmpty() }
-            .filter { declaration -> packages.none { resolved.declarationFor(it) === declaration } }
+        return empty(covering)
             .mapNotNull { empty ->
                 val meant = resolved.declarations.firstOrNull { it !== empty && it.hasPackage && oneEditApart(it.name, empty.name) } ?: return@mapNotNull null
                 if (!seen.add(empty.location ?: empty.name)) return@mapNotNull null
                 val other = declarationRef(meant)
-                ConfigProblem(
+                empty to ConfigProblem(
                     Severity.WARNING,
                     "${written(empty, declarationRef(empty))} declares ${empty.name}, which has no classes and is one edit away from ${other.description}; " +
                         "if that package was meant, correct the name, because the rules of this block do not reach it",
                     empty.location,
                 )
             }
+            .toMap()
     }
 
     /** True when one letter changed, added or removed, or two neighbouring letters swapped, turns [a] into [b]. */
@@ -128,7 +176,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
      */
     fun checkClass(cls: AnalyzedClass): List<Violation> {
         wrongModule(cls)?.let { return listOf(it) }
-        val declaration = resolved.declarationFor(cls.name.packageName)
+        val declaration = resolved.declarationFor(cls.name)
             ?: return listOf(undeclared(cls))
         val owner = ownerOf(cls)
         val slice = sliceRootOf(declaration)?.name

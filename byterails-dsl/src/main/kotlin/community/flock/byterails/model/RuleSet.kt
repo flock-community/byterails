@@ -154,12 +154,27 @@ data class PackageDeclaration(
     /** True when [other] lies in the subtree this declaration covers; for a flat declaration, only the package itself. */
     fun covers(other: Prefix): Boolean = hasPackage && if (flat) other == prefix else prefix.covers(other)
 
-    fun covers(className: ClassName): Boolean = hasPackage && if (flat) className.packageName == prefix.name else prefix.covers(className)
+    /**
+     * True when the class [className] falls under this declaration. A declaration that names a class, such as
+     * `pkg("com.acme.Application")`, covers that class, its nested classes and the class Kotlin compiles the
+     * top-level functions of `Application.kt` into, `ApplicationKt`; see [ClassName.fileClassSegments].
+     */
+    fun covers(className: ClassName): Boolean = hasPackage && when {
+        flat -> className.packageName == prefix.name
+        else -> prefix.covers(className) || className.fileClassSegments?.let(prefix::covers) == true
+    }
 
     fun coversPackage(packageName: String): Boolean = hasPackage && if (flat) packageName == prefix.name else prefix.coversPackage(packageName)
 
-    /** True when a rule prefixed to [candidate] would point into this declaration's tree, either way round. */
-    fun touches(candidate: Prefix): Boolean = hasPackage && (candidate.covers(prefix) || covers(candidate))
+    /**
+     * True when a rule prefixed to [candidate] would point into this declaration's tree, either way round. For
+     * a flat declaration that includes a class directly in the package, a name beneath it whose last segment
+     * starts with a capital letter, so that `allow("application.ApplicationConfiguration")` points into a flat `application`.
+     */
+    fun touches(candidate: Prefix): Boolean = hasPackage && (candidate.covers(prefix) || covers(candidate) || flat && isClassIn(candidate))
+
+    private fun isClassIn(candidate: Prefix): Boolean =
+        candidate.depth == prefix.depth + 1 && prefix.covers(candidate) && candidate.segments.last().first().isUpperCase()
 
     /**
      * True when [other] inherits the rules of this declaration, itself included. That is when [other] lies

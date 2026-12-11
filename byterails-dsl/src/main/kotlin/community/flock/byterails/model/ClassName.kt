@@ -24,6 +24,19 @@ class ClassName(val internalName: String) {
 
     val segments: List<String> = Prefix.packageSegments(packageName) + simpleName.split('$')
 
+    /**
+     * For the class Kotlin compiles the top-level functions and properties of a file into, `com/acme/OrdersKt`,
+     * the segments of the class the file is named after, `com, acme, Orders`; for its nested and lambda classes
+     * those segments followed by theirs. Null for any other class. By name only: a file renamed with
+     * `@file:JvmName` is not recognised.
+     */
+    val fileClassSegments: List<String>? =
+        if (outermostSimpleName.length > 2 && outermostSimpleName.endsWith("Kt")) {
+            Prefix.packageSegments(packageName) + outermostSimpleName.removeSuffix("Kt") + simpleName.split('$').drop(1)
+        } else {
+            null
+        }
+
     override fun equals(other: Any?): Boolean = other is ClassName && other.name == name
 
     override fun hashCode(): Int = name.hashCode()
