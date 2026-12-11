@@ -59,7 +59,11 @@ class ByterailsBuilder internal constructor(private val group: String? = null) {
         rule(RuleKind.DENY, prefix, group, problems)?.let { rootRules += it }
     }
 
-    /** Declares that the package [name] and its sub-packages may exist, with their own rules. */
+    /**
+     * Declares that the package [name] and its sub-packages may exist, with their own rules. [name] may
+     * also name a class, `com.acme.Application`: the declaration then covers that class, its nested classes
+     * and its Kotlin file class `ApplicationKt`, which get its rules instead of those of their package.
+     */
     fun pkg(name: String, block: PackageBuilder.() -> Unit = {}) {
         val location = SourceLocation.capture()
         val prefix = parsePrefix(name, location, "pkg", problems)

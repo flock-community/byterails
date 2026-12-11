@@ -79,6 +79,14 @@ class ResolvedRuleSet(val ruleSet: RuleSet) {
         declarations.filter { it.coversPackage(packageName) }.maxByOrNull { it.prefix.depth }
 
     /**
+     * The most specific declaration covering the class [className], or null when it is undeclared. That is
+     * the declaration of its package, unless a declaration names the class itself, `pkg("com.acme.Application")`,
+     * which then wins for that class; see [PackageDeclaration.covers].
+     */
+    fun declarationFor(className: ClassName): PackageDeclaration? =
+        declarations.filter { it.covers(className) }.maxByOrNull { it.prefix.depth }
+
+    /**
      * The declaration itself and every declaration enclosing it, outermost first: those whose subtree it
      * lies in, and in a slice placed as `{pkg}.{slice}` the slice root and the packages of the template that enclose
      * its own; see [PackageDeclaration.encloses].

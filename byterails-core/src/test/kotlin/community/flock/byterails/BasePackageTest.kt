@@ -38,6 +38,18 @@ class BasePackageTest {
     }
 
     @Test
+    fun `a class directly in a flat package is named relative to the base package too`() {
+        val resolved = byterails {
+            pkg("application") { flat() }
+            pkg("application.Application") {
+                allow("application.ApplicationConfiguration")
+                allow("application.config")
+            }
+        }.withBasePackage("com.acme")
+        assertEquals(listOf("com.acme.application.ApplicationConfiguration", "application.config"), resolved.packages[1].rules.map { it.prefix.name })
+    }
+
+    @Test
     fun `rule locations survive`() {
         val resolved = relative.withBasePackage("com.acme")
         assertEquals(relative.packages[1].rules[0].location, resolved.packages[1].rules[0].location)
