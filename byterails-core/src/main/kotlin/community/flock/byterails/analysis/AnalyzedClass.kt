@@ -42,6 +42,16 @@ data class AnalyzedClass(
 
     val isKotlin: Boolean get() = kotlinKind != null
 
+    /**
+     * The simple name a naming rule tests: that of the class, except for the class Kotlin compiles the top-level
+     * functions and properties of `OrderPort.kt` into, `OrderPortKt`, which is tested as `OrderPort`, the name of
+     * its file. A Java class whose name ends in `Kt` keeps it.
+     */
+    val namingName: String get() {
+        val simple = name.simpleName
+        return if (kotlinKind == KOTLIN_FILE_FACADE && simple.length > 2 && simple.endsWith("Kt")) simple.removeSuffix("Kt") else simple
+    }
+
     /** True when any annotation on the class has the simple name `Generated`, whatever its package. */
     val isGenerated: Boolean get() = annotations.any { it.simpleName.substringAfterLast('$') == "Generated" }
 
@@ -54,6 +64,9 @@ data class AnalyzedClass(
             name.simpleName.split('$').drop(1).any { segment -> segment.isNotEmpty() && segment.all(Char::isDigit) }
 
     companion object {
+        /** `kotlin.Metadata.k` of a file class: the class the top-level declarations of a Kotlin file compile into. */
+        const val KOTLIN_FILE_FACADE = 2
+
         /** `kotlin.Metadata.k` of a class the Kotlin compiler generated: a lambda, a `$WhenMappings`, a SAM wrapper. */
         const val KOTLIN_SYNTHETIC_CLASS = 3
     }

@@ -18,7 +18,6 @@ byterails {
         naming {
             endsWith("Builder")
             endsWith("Dsl")
-            endsWith("Kt")
         }
     }
 
