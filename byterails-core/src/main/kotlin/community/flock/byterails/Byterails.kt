@@ -117,11 +117,15 @@ object Byterails {
      * Validates the rule set and checks every class file under [classDirs]. With the [sourceDirs] of the
      * classes a violation names its source file by full path and stands at the import, see `SourceLocator`;
      * without them it names the file by its name and stands at the first line that uses the type.
+     *
+     * @param allClasses true when [classDirs] hold every class the rules are checked against, so that an
+     *   allow no class uses is reported as a warning; pass false when other class directories are checked
+     *   against the same rules on their own, see [ByterailsRunner.ALL_CLASSES].
      */
-    fun check(ruleSet: RuleSet, classDirs: Iterable<File>, sourceDirs: Iterable<File> = emptyList()): CheckResult {
+    fun check(ruleSet: RuleSet, classDirs: Iterable<File>, sourceDirs: Iterable<File> = emptyList(), allClasses: Boolean = true): CheckResult {
         val warnings = validate(ruleSet)
         val sources = SourceFiles(sourceDirs)
-        return Checker(ruleSet, warnings).check(ClassDirScanner.scan(classDirs).map { it.copy(sourceFile = sources.resolve(it)) })
+        return Checker(ruleSet, warnings, allClasses).check(ClassDirScanner.scan(classDirs).map { it.copy(sourceFile = sources.resolve(it)) })
     }
 
     data class Loaded(val ruleSet: RuleSet, val warnings: List<ConfigProblem>)
@@ -174,6 +178,14 @@ object ByterailsRunner {
      * the import; without them it names the file by its name and stands at the first line that uses the type.
      */
     const val SOURCE_DIRS = "sourceDirs"
+
+    /**
+     * The option that says whether the classes of the run are every class checked against the rules
+     * files, a Boolean: true for a build with one project to check. Then an allow that no class uses is a
+     * warning wherever it stands; otherwise, and when the option is absent, only an allow that applies
+     * within the module being checked can be, since the classes that use the others may be in another project.
+     */
+    const val ALL_CLASSES = "allClasses"
 
     /** The option that says whether the detail consumer reaches the user; informational. */
     const val VERBOSE = "verbose"
@@ -229,8 +241,9 @@ object ByterailsRunner {
      *
      * @param options [VERBOSE_SWITCH], how the running tool turns verbose output on (`--verbose`,
      *   `-Pbyterails.verbose=true`, `-Dbyterails.verbose=true`), [VERBOSE], whether [detail] is shown,
-     *   [BASE_RULES], the base rule sets of the root project, [SLICE_PATTERN], the pattern of its slices, and
-     *   [SOURCE_DIRS], where the sources of the classes lie.
+     *   [BASE_RULES], the base rule sets of the root project, [SLICE_PATTERN], the pattern of its slices,
+     *   [SOURCE_DIRS], where the sources of the classes lie, and [ALL_CLASSES], whether the run sees every
+     *   class checked against the rules.
      * @param out the lines every run prints: the grouped violations and the summary.
      * @param detail the verbose lines: the run's settings, every reference on one line with the names as
      *   the class file spells them, and the rules in effect for every package with a violation. The build
@@ -272,7 +285,7 @@ object ByterailsRunner {
         @Suppress("UNCHECKED_CAST")
         val sources = SourceFiles((options[SOURCE_DIRS] as? List<File>).orEmpty())
         val classes = ClassDirScanner.scan(classDirs).map { it.copy(sourceFile = sources.resolve(it)) }
-        val result = Checker(loaded.ruleSet, loaded.warnings).check(classes)
+        val result = Checker(loaded.ruleSet, loaded.warnings, options[ALL_CLASSES] == true).check(classes)
         VerboseReporter.render(result).forEach(detail::accept)
         ConsoleReporter.render(result, options[VERBOSE_SWITCH] as? String ?: "--verbose").forEach(out::accept)
         if (reportFile != null) {

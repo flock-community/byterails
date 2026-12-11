@@ -33,6 +33,7 @@ internal object ToolRunner {
      * @param slicePattern where the packages of the root project's slices lie, `{slice}.{pkg}` or `{pkg}.{slice}`, or null for the default.
      * @param sourceDirs the source directories of the classes, so a violation names its source file by full path and stands at its import.
      * @param verbose whether [detail] reaches the developer, so an older core can say that it does not produce them.
+     * @param allClasses whether this is the only task of the build that checks classes against the rules files.
      */
     fun run(
         classpath: Set<File>,
@@ -50,6 +51,7 @@ internal object ToolRunner {
         modules: List<ModuleSpec>,
         verbose: Boolean,
         sourceDirs: List<File>,
+        allClasses: Boolean,
         out: Consumer<String>,
         detail: Consumer<String>,
     ): Int {
@@ -85,6 +87,7 @@ internal object ToolRunner {
             throw GradleException("byterails: the byterails core on the tool classpath is older than the plugin and does not know slicePattern")
         }
         options["sourceDirs"] = java.util.ArrayList(sourceDirs)
+        options["allClasses"] = allClasses
         val previous = Thread.currentThread().contextClassLoader
         Thread.currentThread().contextClassLoader = loader
         try {

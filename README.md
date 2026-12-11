@@ -149,6 +149,31 @@ byterails: 2 problems in byterails.kts
       pkg("com.acme.domain") { naming { endsWith("Entity") } }
 ```
 
+### Rules without effect
+
+byterails is a whitelist, so an allow that nothing uses is a door left open: no code needs it today,
+and code that walks through it later passes the check unnoticed. After the classes are read, every
+`allow` and `allowAnything()` the rules file wrote that permitted no reference of any class it applies
+to is a warning, at the line it is on:
+
+```
+byterails: warning: /work/shop/byterails.kts:6: allow("java.time") in the root block is never used: no class it applies to references java.time, so it has no effect and can be removed
+byterails: warning: /work/shop/byterails.kts:21: allow("org.jooq") in pkg("infra.persistence") is never used: no class it applies to references org.jooq, so it has no effect and can be removed
+byterails: warning: /work/shop/byterails.kts:34: allow("api") in pkg("application") of slice { } is never used: no class it applies to references api of its slice, so it has no effect and can be removed
+byterails: 0 violations in 1,204 classes, 17 packages, 3 warnings
+```
+
+| | |
+| --- | --- |
+| Used | An allow is used when a class under the block it stands in, or under a package that inherits it, references something it allows and nothing decided that reference before it: not the package's own subtree, an exclusive of another package or a deny. Two allows that both cover a reference, such as `allow("java")` and `allow("java.util")`, are both used. |
+| Slices | A line of the `slice { }` block is used when one slice uses it, and is reported once otherwise. |
+| Left alone | The rules of [base](#base-rules) and [default](#default-rules) rule sets, which the file did not write, the allows that `exported` derives, `deny` and `exclusive`, which guard against code that is not there, and the rules of a block that an earlier warning already says reaches no class. A run without classes reports nothing. |
+| Which runs judge | An allow is judged only when the run saw every class it applies to. A build with one project that checks classes sees them all. In a build whose projects check their own classes against one rules file, the classes that use an allow may be in another project, so only the allows that apply within the project's [module](#modules) alone are judged, such as those of a module's rules file; the root block and the packages outside the modules are not. |
+
+The warnings do not fail the build. Gradle and Maven log them at the warn level, so they show as
+`[WARNING]` in Maven and stay visible in a Gradle build run with `--warn`; the JSON report lists them
+under `warnings`.
+
 A file that does not compile prints the compiler's messages the same way, with the column and a caret;
 a file that throws names the line; a build setting that does not fit the file, such as slices without
 a `slice { }` block, says so under `problems in the build settings`.
@@ -919,7 +944,8 @@ of the run, every reference on a line of its own with the fully qualified names 
 as they stand in the class file, and the rules in effect for every package that has a violation. The
 same lines are logged at Gradle's info level, so `--info` shows them too. When the violations fail
 the build they are logged at the error level, in Gradle and in Maven, so what broke the build stands
-with the failure whatever the log level; a clean or report-only run logs at the usual level. A failing
+with the failure whatever the log level; a clean or report-only run logs at the usual level. Warnings,
+such as an [allow that no class uses](#rules-without-effect), are logged at the warn level. A failing
 task ends with the count and both places: `byterails: 3 violations, listed above; every reference is in
 /work/shop/build/reports/byterails/violations.json and in the output of -Pbyterails.verbose=true`.
 
@@ -1011,6 +1037,7 @@ java -cp <byterails-core, byterails-rules and their dependencies> community.floc
 | `--report <file>` | Where to write the JSON report; without it none is written. |
 | `--cache <dir>` | Where compiled rules files are kept, by content hash, so an unchanged file is not compiled again. |
 | `--report-only` | Print the violations and exit with 0. |
+| `--partial` | The classes are part of those checked against the rules file, as when each module of a build is checked on its own; only the allows that apply within the module are then reported when [no class uses them](#rules-without-effect). |
 | `--verbose`, `-v` | Print every reference and the rules in effect, and the stack trace behind an error. |
 | `--schema <file>` | Write the [schema of `byterails.dsl`](#a-declarative-rules-file) for the language server to that file, and check nothing. |
 | `--help`, `-h` | Print the usage. |
@@ -1028,6 +1055,9 @@ assertTrue(result.isClean, result.violations.joinToString("\n") { it.message })
 a `slice { }` block is resolved first, in this order, with the extension functions of
 `community.flock.byterails.model`: `rules.withSlices(listOf("orders")).withBasePackage("com.acme")`, or `withSlices(listOf("orders"), SlicePattern.PKG_SLICE)`
 for [the slices inside the layers](#slices-inside-the-layers).
+`Byterails.check` reports an [allow that no class uses](#rules-without-effect) among the result's
+`warnings`; pass `allClasses = false` when other class directories are checked against the same rules
+on their own.
 `Byterails.load(File("byterails.kts"), basePackage = "com.acme")` reads a rules file the way the
 plugins do and returns the rule set with its warnings.
 

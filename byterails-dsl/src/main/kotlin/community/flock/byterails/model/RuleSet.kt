@@ -46,9 +46,24 @@ data class Rule(
      * allows a slice template derives for exported packages and are left out of cycle detection.
      */
     val group: String? = null,
+    /**
+     * The prefix as the rules file wrote it, once a base package, a module or a slice has placed the rule
+     * elsewhere; null while [prefix] is the prefix as written. The copies one template line makes, one per
+     * slice, share it.
+     */
+    val written: Prefix? = null,
 ) {
     /** The rule as it was written, `deny("jakarta.persistence")`. */
     val text: String get() = "${kind.keyword}(\"${prefix.name}\")"
+
+    /** The rule as the rules file wrote it, before a base package, module or slice placed it: `allow("domain")`, or `allowAnything()`. */
+    val writtenText: String get() {
+        val original = written ?: prefix
+        return if (kind == RuleKind.ALLOW && original.isRoot) "allowAnything()" else "${kind.keyword}(\"${original.name}\")"
+    }
+
+    /** This rule with [placed] as its prefix, remembering the prefix as written. */
+    fun placedAt(placed: Prefix): Rule = copy(prefix = placed, written = written ?: prefix)
 
     val isExported: Boolean get() = group?.startsWith(EXPORTED_GROUP) == true
 

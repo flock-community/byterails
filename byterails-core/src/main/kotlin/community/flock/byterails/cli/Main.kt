@@ -8,7 +8,7 @@ import kotlin.system.exitProcess
 /**
  * `java -cp ... community.flock.byterails.cli.Main --rules byterails.kts --classes build/classes/kotlin/main [--classes ...] [--sources src/main/kotlin]
  * [--base-package com.acme] [--slices orders,customers] [--slice-pattern '{pkg}.{slice}'] [--base-rules kotlin] [--default-rules hexagonal] [--report build/byterails.json] [--cache build/byterails-cache]
- * [--report-only] [--verbose]`
+ * [--report-only] [--partial] [--verbose]`
  *
  * `java -cp ... community.flock.byterails.cli.Main --schema build/dsl/byterails.json` writes the schema of `byterails.dsl`, with which the
  * language server of flock-community/dsl-lang checks and completes the file, and checks nothing.
@@ -33,6 +33,7 @@ object Main {
         var defaultRules: List<String>? = null
         var reportOnly = false
         var verbose = false
+        var partial = false
         var i = 0
         while (i < args.size) {
             when (val arg = args[i]) {
@@ -54,6 +55,7 @@ object Main {
                 }
                 "--report-only" -> reportOnly = true
                 "--verbose", "-v" -> verbose = true
+                "--partial" -> partial = true
                 "--help", "-h" -> usage(null)
                 else -> usage("unknown argument $arg")
             }
@@ -67,6 +69,8 @@ object Main {
         options[ByterailsRunner.SOURCE_DIRS] = java.util.ArrayList(sources)
         options[ByterailsRunner.BASE_RULES] = baseRules?.let { java.util.ArrayList(it) }
         options[ByterailsRunner.SLICE_PATTERN] = slicePattern
+        // A run reads every class checked against the rules, unless other runs check the rest of them.
+        options[ByterailsRunner.ALL_CLASSES] = !partial
         val count = try {
             ByterailsRunner.run(rules, classes, report, cache, basePackage, slices, defaultRules, null, null, null, options, { println(it) }) { line ->
                 if (verbose) println(line)
@@ -88,7 +92,7 @@ object Main {
         if (problem != null) System.err.println("byterails: $problem")
         System.err.println(
             "usage: byterails --rules <byterails.kts|byterails.dsl> --classes <dir>[:<dir>...] [--sources <dir>[:<dir>...]] [--base-package <package>] [--slices <a,b>] [--slice-pattern <{slice}.{pkg}|{pkg}.{slice}>] [--base-rules <a,b>] [--default-rules <a,b>] " +
-                "[--report <file>] [--cache <dir>] [--report-only] [--verbose]\n" +
+                "[--report <file>] [--cache <dir>] [--report-only] [--partial] [--verbose]\n" +
                 "       byterails --schema <byterails.json>",
         )
         exitProcess(2)
