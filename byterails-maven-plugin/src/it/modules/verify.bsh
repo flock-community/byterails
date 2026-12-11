@@ -21,6 +21,10 @@ for (String line : expected) {
         throw new RuntimeException("build.log is missing: " + line);
     }
 }
+// Each module checks its own classes, so the root file's allows, which the other modules may use, are not judged
+if (log.indexOf("is never used") >= 0) {
+    throw new RuntimeException("an allow of the shared rules files must not be reported as unused");
+}
 if (log.indexOf("uses OrderApi") >= 0) {
     throw new RuntimeException("the exported api package must be allowed");
 }

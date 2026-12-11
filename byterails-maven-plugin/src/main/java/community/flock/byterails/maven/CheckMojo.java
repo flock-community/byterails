@@ -52,6 +52,9 @@ public class CheckMojo extends AbstractMojo {
 
     static final String ISSUES = "https://github.com/flock-community/byterails/issues";
 
+    /** How the core starts a warning, which is logged at the warn level. */
+    static final String WARNING = "byterails: warning:";
+
     /**
      * The rules file: a Kotlin script, or a declarative file when its name ends in {@code .dsl}. Defaults to
      * {@code byterails.kts} in the multi-module root directory, or {@code byterails.dsl} when that is the one there.
@@ -213,6 +216,7 @@ public class CheckMojo extends AbstractMojo {
             options.put(ByterailsRunner.SOURCE_DIRS, sourceDirs());
             options.put(ByterailsRunner.BASE_RULES, rootBaseRules == null ? List.of() : new ArrayList<>(rootBaseRules));
             options.put(ByterailsRunner.SLICE_PATTERN, rootSlicePattern);
+            options.put(ByterailsRunner.ALL_CLASSES, checkingProjects() <= 1);
             violations = ByterailsRunner.run(
                     rules, List.of(classesDirectory), reportFile, scriptCacheDir, basePackage, rootSlices, rootDefaultRules,
                     multiModuleProjectDirectory, currentModule, modules, options,
@@ -252,6 +256,7 @@ public class CheckMojo extends AbstractMojo {
         for (String[] entry : lines) {
             boolean detail = entry[0] != null;
             if (detail && !verbose) getLog().debug(entry[1]);
+            else if (!detail && entry[1].startsWith(WARNING)) getLog().warn(entry[1]);
             else if (failing) getLog().error(entry[1]);
             else getLog().info(entry[1]);
         }
@@ -332,6 +337,19 @@ public class CheckMojo extends AbstractMojo {
         spec.put("baseRules", baseRules == null ? List.of() : new ArrayList<>(baseRules));
         spec.put(ByterailsRunner.SLICE_PATTERN, slicePattern);
         return spec;
+    }
+
+    /**
+     * How many Maven modules of the reactor check classes against the rules files: those that use this
+     * plugin and are no {@code pom} module. With one, its classes are every class the rules are checked
+     * against, so an allow none of them uses is reported as unused wherever it stands.
+     */
+    private int checkingProjects() {
+        int count = 0;
+        for (MavenProject candidate : reactor()) {
+            if (candidate.getPlugin(PLUGIN_KEY) != null && !"pom".equals(candidate.getPackaging())) count++;
+        }
+        return count;
     }
 
     private List<MavenProject> reactor() {

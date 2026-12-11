@@ -181,6 +181,62 @@ class ByterailsPluginFunctionalTest {
     }
 
     @Test
+    fun `an allow no class uses is a warning, logged at the warn level`() {
+        val dir = project(
+            """
+            byterails {
+                allow("java.lang")
+                allow("java.time")
+                pkg("com.acme.domain")
+                pkg("com.acme.infra") {
+                    allow("com.acme.domain")
+                    exclusive("java.util")
+                }
+            }
+            """,
+            domain, infra,
+        )
+        val result = runner(dir, "--warn").build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":byterailsCheck")?.outcome)
+        assertTrue(
+            result.output.contains(
+                "byterails: warning: ${path(dir, "byterails.kts")}:3: allow(\"java.time\") in the root block is never used: " +
+                    "no class it applies to references java.time, so it has no effect and can be removed",
+            ),
+            result.output,
+        )
+        assertTrue(!result.output.contains("byterails: 0 violations"), "the summary stays at the lifecycle level: " + result.output)
+    }
+
+    @Test
+    fun `in a build whose projects check their own classes, an allow another project may use is not reported`() {
+        val dir = Files.createTempDirectory("byterails-functional").toFile()
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(\"domain\", \"infra\")\n")
+        val files = toolClasspath.split(File.pathSeparator).joinToString(", ") { "\"${it.replace("\\", "\\\\")}\"" }
+        for (name in listOf("domain", "infra")) {
+            File(dir, "$name/build.gradle.kts").apply { parentFile.mkdirs() }.writeText(
+                """
+                plugins {
+                    java
+                    id("community.flock.byterails")
+                }
+
+                byterails {
+                    toolClasspath.setFrom(files($files))
+                }
+                """.trimIndent(),
+            )
+        }
+        File(dir, "byterails.kts").writeText(rules.trimIndent())
+        File(dir, "domain/src/main/java/${domain.first}").apply { parentFile.mkdirs() }.writeText(domain.second.trimIndent())
+        File(dir, "infra/src/main/java/${infra.first}").apply { parentFile.mkdirs() }.writeText(infra.second.trimIndent())
+        File(dir, "infra/src/main/java/com/acme/domain/Order.java").apply { parentFile.mkdirs() }.writeText(domain.second.trimIndent())
+        val result = runner(dir).build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":domain:byterailsCheck")?.outcome, result.output)
+        assertTrue(!result.output.contains("is never used"), "the domain project has no class of com.acme.infra, whose allows the infra project uses: " + result.output)
+    }
+
+    @Test
     fun `verbose prints every reference and the rules in effect, and --info shows the same lines`() {
         val dir = project(rules, domain, infra, offending)
         val verbose = runner(dir, "-Pbyterails.verbose=true").buildAndFail()

@@ -59,6 +59,7 @@ class ByterailsPlugin : Plugin<Project> {
             task.module.set(extension.module)
             task.moduleRulesFileConfigured.set(extension.moduleRulesFile.map { it.asFile.path })
             task.modules.set(project.provider { modules(project) })
+            task.allClasses.set(project.provider { checkingProjects(project) <= 1 })
             task.rootDir.set(project.rootProject.layout.projectDirectory)
             task.toolClasspath.from(extension.toolClasspath)
             task.reportFile.set(project.layout.buildDirectory.file("reports/byterails/violations.json"))
@@ -153,6 +154,16 @@ class ByterailsPlugin : Plugin<Project> {
                     name, extension.moduleRulesFile.orNull?.asFile?.takeIf { it.isFile }, extension.slices.get(), extension.defaultRules.get(),
                     extension.baseRules.get(), extension.slicePattern.orNull,
                 )
+            }
+
+        /**
+         * How many projects of the build check classes against the rules files: those that apply the plugin
+         * and compile JVM code. Read when the task's inputs are resolved, once every project is configured.
+         */
+        fun checkingProjects(project: Project): Int =
+            project.rootProject.allprojects.count { candidate ->
+                candidate.extensions.findByType(ByterailsExtension::class.java) != null &&
+                    candidate.extensions.findByType(SourceSetContainer::class.java) != null
             }
 
         fun pluginVersion(): String =

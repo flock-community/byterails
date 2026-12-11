@@ -80,9 +80,9 @@ data class SliceTemplate(
                 val targets = placement.resolve(rule.prefix)
                 return when (targets.size) {
                     0 -> listOf(rule.copy(group = group))
-                    1 -> listOf(rule.copy(prefix = targets[0].second, group = group))
+                    1 -> listOf(rule.placedAt(targets[0].second).copy(group = group))
                     else -> targets.map { (key, placed) ->
-                        rule.copy(prefix = placed, group = if (rule.kind == RuleKind.EXCLUSIVE) "$group:${key.name}" else group)
+                        rule.placedAt(placed).copy(group = if (rule.kind == RuleKind.EXCLUSIVE) "$group:${key.name}" else group)
                     }
                 }
             }

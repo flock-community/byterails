@@ -112,5 +112,6 @@ class SelfCheckArguments(
     private val cache: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> =
-        listOf("--rules", rules.path, "--classes", classes.asPath, "--report", report.path, "--cache", cache.path)
+        // Every project checks its own classes against the one file, so a rule may be used in another project.
+        listOf("--rules", rules.path, "--classes", classes.asPath, "--report", report.path, "--cache", cache.path, "--partial")
 }

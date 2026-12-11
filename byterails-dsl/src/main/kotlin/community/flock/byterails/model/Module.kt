@@ -96,7 +96,7 @@ private fun expand(module: ModuleRules, root: ModuleRoot, roots: List<ModuleRoot
     fun resolve(rule: Rule): Rule {
         if (rule.prefix.isRoot) return rule
         val candidate = Prefix.concat(root.prefix, rule.prefix)
-        return if (tree.any { it.touches(candidate) }) rule.copy(prefix = candidate) else rule
+        return if (tree.any { it.touches(candidate) }) rule.placedAt(candidate) else rule
     }
     val exportedByOthers = all.zip(roots).filter { (other, _) -> other !== module }.flatMap { (other, otherRoot) ->
         other.rules.exported.map { export ->

@@ -68,7 +68,7 @@ abstract class ByterailsCheckTask : DefaultTask() {
     /**
      * When true, the verbose lines are printed with the violations; otherwise they go to the info level.
      * The violations go to the error level when they fail the build, so the cause stands with the failure
-     * whatever the log level, and to the lifecycle level otherwise.
+     * whatever the log level, and to the lifecycle level otherwise. The warnings go to the warn level.
      */
     @get:Input
     abstract val verbose: Property<Boolean>
@@ -103,6 +103,14 @@ abstract class ByterailsCheckTask : DefaultTask() {
     /** Every module of the build, this one included; their rules files are inputs through [ModuleSpec]. */
     @get:Nested
     abstract val modules: ListProperty<ModuleSpec>
+
+    /**
+     * True when this task is the only one of the build that checks classes against the rules files, so an
+     * allow that none of its classes uses is unused everywhere and reported as a warning. In a build where
+     * several projects check their own classes, only the allows that apply within this project's module are.
+     */
+    @get:Input
+    abstract val allClasses: Property<Boolean>
 
     /** The root directory of the build, so rules files are named by their path in messages. */
     @get:Internal
@@ -141,6 +149,7 @@ abstract class ByterailsCheckTask : DefaultTask() {
             for ((detail, line) in lines) {
                 when {
                     detail && !showDetail -> logger.info(line)
+                    !detail && line.startsWith(WARNING) -> logger.warn(line)
                     failing -> logger.error(line)
                     else -> logger.lifecycle(line)
                 }
@@ -150,7 +159,7 @@ abstract class ByterailsCheckTask : DefaultTask() {
         val violations = try {
             ToolRunner.run(
                 toolClasspath.files, rules, dirs, report, cache, base, slices.get(), slicePattern.orNull, defaultRules.get(), baseRules.get(),
-                rootDir.get().asFile, currentModule, moduleSpecs, showDetail, sourceDirs.files.toList(),
+                rootDir.get().asFile, currentModule, moduleSpecs, showDetail, sourceDirs.files.toList(), allClasses.get(),
                 { line -> lines += false to line },
                 { line -> lines += true to line },
             )
@@ -166,5 +175,10 @@ abstract class ByterailsCheckTask : DefaultTask() {
                 "byterails: $violations $noun, listed above; every reference is in ${report.absoluteFile.normalize().path} and in the output of ${ToolRunner.VERBOSE_SWITCH}",
             )
         }
+    }
+
+    private companion object {
+        /** How the core starts a warning, which goes to the warn level. */
+        const val WARNING = "byterails: warning:"
     }
 }

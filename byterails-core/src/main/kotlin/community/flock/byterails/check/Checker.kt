@@ -14,6 +14,7 @@ import community.flock.byterails.model.RuleKind
 import community.flock.byterails.model.RuleSet
 import community.flock.byterails.model.Severity
 import community.flock.byterails.model.SlicePattern
+import community.flock.byterails.model.SourceLocation
 import community.flock.byterails.rules.DefaultRuleSet
 import community.flock.byterails.rules.PredefinedRuleSet
 
@@ -26,11 +27,24 @@ import community.flock.byterails.rules.PredefinedRuleSet
  * same violation. [check] then places every violation in the source and folds them per import, see
  * [SourceLocator].
  */
-class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigProblem> = emptyList()) {
+class Checker(
+    private val ruleSet: RuleSet,
+    private val warnings: List<ConfigProblem> = emptyList(),
+    /**
+     * True when the classes handed to [check] are every class the rules are checked against, as in a
+     * build with one project to check. Only then can an allow that no class used be called unused
+     * wherever it applies; otherwise only the rules that apply within the module being checked are,
+     * see [unusedAllows].
+     */
+    private val allClasses: Boolean = false,
+) {
 
     private val resolved = ResolvedRuleSet(ruleSet)
 
     private val currentModule = ruleSet.modules.firstOrNull { it.name == ruleSet.module }
+
+    /** The allows that permitted at least one reference, each with the declaration it was written in; null for the root block. */
+    private val usedAllows = HashSet<Pair<Rule, String?>>()
 
     fun check(classes: Sequence<AnalyzedClass>): CheckResult {
         val found = mutableListOf<Violation>()
@@ -53,11 +67,100 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
         val missing = missingBaseRules(violations)
         val misspelled = misspelled(covering)
         val reported = if (missing == null) violations else violations.map { if (isStandardLibraryUse(it)) it.copy(unlisted = true) else it }
+        val notFound = classNotFound(covering, misspelled.keys)
+        val unused = if (classCount == 0) emptyList() else unusedAllows(misspelled.keys + notFound.keys)
         return CheckResult(
             reported.sortedWith(ORDER), classCount, packages.size,
-            warnings + listOfNotNull(missing) + misspelled.values + classNotFound(covering, misspelled.keys),
+            warnings + listOfNotNull(missing) + misspelled.values + notFound.values + unused,
             ruleSet.module, packageRules,
         )
+    }
+
+    /**
+     * A warning for every allow the rules file wrote that permitted no reference of any class it applies
+     * to: no class under the block it stands in, nor under a package that inherits it, uses what it
+     * allows. byterails is a whitelist, so such an allow can be removed, and keeping it lets the code it
+     * allows in unnoticed later. An allow that only shares its references with another, such as
+     * `allow("java.util")` next to `allow("java")`, is used. The rules of a base or default rule set, the
+     * allows a slice or module derives from `exported`, and the rules of a block an earlier warning
+     * already says reaches no class, one of [reported], are left alone. A line of the slice template is
+     * used when it is in any slice.
+     *
+     * An allow is judged only when every class it applies to was checked: with [allClasses], always;
+     * otherwise when every package it applies to lies in the module being checked, since no other project
+     * compiles classes there. The root block of a build whose projects each check their own classes
+     * against it is not judged, because the classes that use it may be in another project.
+     */
+    private fun unusedAllows(reported: Set<PackageDeclaration>): List<ConfigProblem> {
+        val module = currentModule
+        if (!allClasses && module == null) return emptyList()
+        // Every rule the rules file wrote, with the block it stands in and the declarations that inherit it.
+        val reach = LinkedHashMap<Pair<Rule, Int>, Reach>()
+        val index = java.util.IdentityHashMap<PackageDeclaration, Int>()
+        resolved.declarations.forEachIndexed { i, declaration -> index[declaration] = i }
+        ruleSet.rootRules.forEach { reach.getOrPut(it to -1) { Reach(it, null) } }
+        for (declaration in resolved.declarations) {
+            for (effective in resolved.effectiveRules(declaration)) {
+                val origin = effective.origin
+                reach.getOrPut(effective.rule to (origin?.let(index::getValue) ?: -1)) { Reach(effective.rule, origin) }.declarations += declaration
+            }
+        }
+        fun judged(entry: Reach): Boolean =
+            allClasses || module != null && entry.origin != null && (entry.declarations + entry.origin).all { module.prefix.covers(it.prefix) }
+        // A warning names a block of the slice template once, for its first slice; the others were written on the same line.
+        val reportedBlocks = reported.map { it.location ?: it.name }.toSet()
+        return reach.values
+            .filter { it.rule.kind == RuleKind.ALLOW && it.rule.group == null && it.origin?.let { block -> (block.location ?: block.name) in reportedBlocks } != true }
+            .filter(::judged)
+            // One line of the slice template stands for a rule in every slice; it is used when one of them is.
+            .groupBy { UnusedKey(it.rule.written ?: it.rule.prefix, it.rule.location, if (it.rule.location == null) blockKey(it.origin) else null) }
+            .values
+            .filter { copies -> copies.none { (it.rule to it.origin?.name) in usedAllows } }
+            .map { copies ->
+                val (rule, origin) = copies.first()
+                val written = rule.written ?: rule.prefix
+                val what = when {
+                    written.isRoot -> "anything outside its own package"
+                    origin?.slice != null && rule.written != null -> "${written.name} of its slice"
+                    origin?.slice != null -> written.name
+                    else -> rule.prefix.name
+                }
+                ConfigProblem(
+                    Severity.WARNING,
+                    "${rule.writtenText} ${block(origin)} is never used: no class it applies to references $what, so it has no effect and can be removed",
+                    rule.location,
+                )
+            }
+            .sortedWith(compareBy({ it.location?.file ?: "" }, { it.location?.line ?: 0 }))
+    }
+
+    /** A rule as the rules file wrote it in [origin], the root block for null, and the declarations that inherit it. */
+    private data class Reach(val rule: Rule, val origin: PackageDeclaration?) {
+        val declarations: MutableList<PackageDeclaration> = mutableListOf()
+    }
+
+    /**
+     * What makes the copies of one written allow one rule: a template line stands for one rule in every slice.
+     * A rule written in compiled code has no location, so the block tells it apart: for a package of a slice,
+     * the package of the template.
+     */
+    private data class UnusedKey(val written: Prefix, val location: SourceLocation?, val block: String?)
+
+    private fun blockKey(origin: PackageDeclaration?): String? {
+        val slice = origin?.slice ?: return origin?.name
+        return "slice { }:${slice.template.name}"
+    }
+
+    /** The block a rule stands in, as the rules file writes it: `in pkg("domain")`, `in pkg("domain") of slice { }` or `in the root block`. */
+    private fun block(origin: PackageDeclaration?): String {
+        if (origin == null) return "in the root block"
+        val template = origin.slice?.template
+        return when {
+            origin.role == DeclarationRole.PACKAGE && template != null && !template.isRoot -> "in pkg(\"${template.name}\") of slice { }"
+            origin.role == DeclarationRole.PACKAGE -> "in ${writtenDeclaration(origin.name)}"
+            origin.role == DeclarationRole.MODULE_ROOT -> "at the top of ${origin.text}"
+            else -> "in ${origin.text}"
+        }
     }
 
     /** What the verbose output lists the rules of [className] under: its package, or the declaration when that names the class. */
@@ -80,7 +183,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
      * enough to be worth a look. A line of the slice template is reported only when no slice has the class, and a
      * declaration that [misspelled] reported already, one of [reported], is not reported again.
      */
-    private fun classNotFound(covering: Set<PackageDeclaration>, reported: Set<PackageDeclaration>): List<ConfigProblem> {
+    private fun classNotFound(covering: Set<PackageDeclaration>, reported: Set<PackageDeclaration>): Map<PackageDeclaration, ConfigProblem> {
         val empty = empty(covering).toSet()
         return resolved.declarations
             .filter { it.role == DeclarationRole.PACKAGE && it.group == null && it.mergedFrom.isEmpty() && it.hasPackage }
@@ -90,10 +193,10 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             .groupBy { it.location ?: it.name }
             .values
             .filter { declarations -> declarations.all { it in empty } && declarations.none { it in reported } }
-            .map { declarations ->
+            .associate { declarations ->
                 val first = declarations.first()
                 val simple = first.prefix.segments.last()
-                ConfigProblem(
+                first to ConfigProblem(
                     Severity.WARNING,
                     "${written(first, declarationRef(first))} names the class ${first.name}, which is not among the checked classes; " +
                         "a declaration of a class covers that class, its nested classes and the Kotlin file class ${simple}Kt, " +
@@ -204,7 +307,11 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
             ?.let { return Decision.Exclusive(it) }
         rules.firstOrNull { it.rule.kind == RuleKind.DENY && it.rule.prefix.covers(target) }
             ?.let { return Decision.Denied(it) }
-        if (rules.any { it.rule.kind != RuleKind.DENY && it.rule.prefix.covers(target) }) return null
+        val granting = rules.filter { it.rule.kind != RuleKind.DENY && it.rule.prefix.covers(target) }
+        if (granting.isNotEmpty()) {
+            granting.forEach { if (it.rule.kind == RuleKind.ALLOW) usedAllows += it.rule to it.origin?.name }
+            return null
+        }
         val granted = rules.filter { it.rule.kind != RuleKind.DENY }
         val sets = granted.mapNotNull { PredefinedRuleSet.of(it.rule) }.distinct()
         val allows = granted

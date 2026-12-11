@@ -5,6 +5,11 @@ String log = new String(Files.readAllBytes(new File(basedir, "build.log").toPath
 if (log.indexOf("byterails: 1 violation in 1 group, 3 classes, 2 packages") < 0) {
     throw new RuntimeException("build.log is missing the summary line");
 }
+// One project checks every class against the rules file, so an allow none of them uses is a warning, at the warn level
+String unused = "[WARNING] byterails: warning: " + basedir.getCanonicalPath() + File.separator + "byterails.kts:3: allow(\"java.time\") in the root block is never used";
+if (log.indexOf(unused) < 0) {
+    throw new RuntimeException("build.log is missing: " + unused);
+}
 String report = new String(Files.readAllBytes(new File(basedir, "target/byterails/violations.json").toPath()), "UTF-8");
 if (report.indexOf("\"kind\": \"EXCLUSIVE\"") < 0) {
     throw new RuntimeException("the JSON report is missing the violation");

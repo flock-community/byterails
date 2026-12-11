@@ -22,7 +22,7 @@ fun RuleSet.withBasePackage(basePackage: String?): RuleSet {
         if (rule.prefix.isRoot) return rule
         val candidate = Prefix.concat(base, rule.prefix)
         val pointsIntoTree = declared.any { it.touches(candidate) }
-        return if (pointsIntoTree) rule.copy(prefix = candidate) else rule
+        return if (pointsIntoTree) rule.placedAt(candidate) else rule
     }
     return copy(
         rootRules = rootRules.map(::resolve),
