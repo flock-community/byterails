@@ -1,7 +1,6 @@
 package community.flock.byterails.rules
 
 import community.flock.byterails.dsl.ByterailsBuilder
-import community.flock.byterails.dsl.NamingBuilder
 
 /**
  * The `hexagonalSpring` default rule set: the vertically sliced hexagonal layout of a Spring Boot service, in
@@ -26,13 +25,13 @@ object HexagonalSpring : DefaultRuleSet(
         basePackage {
             flat()
             allowAnything()
-            naming { fileSuffix("Application") }
+            naming { endsWith("Application") }
         }
 
         pkg("config") {
             allowAnything()
             exclusive(SPRING_CONFIGURATION)
-            naming { fileSuffix("Config") }
+            naming { endsWith("Config") }
         }
 
         slice {
@@ -47,7 +46,7 @@ object HexagonalSpring : DefaultRuleSet(
                 flat()
                 DOMAIN_BASELINE.forEach { allow(it) }
                 allow("domain.model")
-                naming { fileSuffix("Port") }
+                naming { endsWith("Port") }
             }
 
             pkg("domain.services") {
@@ -56,7 +55,7 @@ object HexagonalSpring : DefaultRuleSet(
                 DOMAIN_BASELINE.forEach { allow(it) }
                 allow("domain.model")
                 allow("domain.ports")
-                naming { fileSuffix("Service") }
+                naming { endsWith("Service") }
             }
 
             pkg("application") {
@@ -109,15 +108,6 @@ object HexagonalSpring : DefaultRuleSet(
                 DATABASE_LIBRARIES.forEach { allow(it) }
             }
         }
-    }
-
-    /**
-     * A file-name convention as a class-name one: Kotlin compiles the top-level functions of
-     * `OrderPort.kt` into `OrderPortKt`, so both spellings pass.
-     */
-    private fun NamingBuilder.fileSuffix(suffix: String) {
-        endsWith(suffix)
-        endsWith(suffix + "Kt")
     }
 
     /** What the domain may use: the standard libraries and Spring's stereotype annotations. */

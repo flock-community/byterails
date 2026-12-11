@@ -260,7 +260,7 @@ class Checker(private val ruleSet: RuleSet, private val warnings: List<ConfigPro
     private fun naming(cls: AnalyzedClass, declaration: PackageDeclaration, owner: ClassName?): Violation? {
         if (!isNamingCandidate(cls)) return null
         val (holder, naming) = resolved.namingFor(declaration) ?: return null
-        if (naming.patterns.any { it.matches(cls.name.simpleName) }) return null
+        if (naming.patterns.any { it.matches(cls.namingName) }) return null
         val texts = Messages.naming(cls.name, naming.patterns)
         return Violation(
             ViolationKind.NAMING, cls.name, null,

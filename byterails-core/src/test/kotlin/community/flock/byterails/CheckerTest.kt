@@ -1,5 +1,6 @@
 package community.flock.byterails
 
+import community.flock.byterails.analysis.AnalyzedClass
 import community.flock.byterails.analysis.ClassDirScanner
 import community.flock.byterails.analysis.Site
 import community.flock.byterails.check.CheckResult
@@ -7,6 +8,8 @@ import community.flock.byterails.check.Checker
 import community.flock.byterails.check.SourceForm
 import community.flock.byterails.check.Violation
 import community.flock.byterails.check.ViolationKind
+import community.flock.byterails.dsl.byterails
+import community.flock.byterails.model.ClassName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -122,6 +125,21 @@ class CheckerTest {
         val wrong = of(ViolationKind.NAMING).first { it.className.simpleName == "Wrong" }
         assertEquals("naming { endsWith(\"UseCase\") }", wrong.rule?.text)
         assertEquals("fixtures.app.application.Wrong must end with \"UseCase\"", wrong.message)
+    }
+
+    @Test
+    fun `naming tests a Kotlin file class without its Kt suffix`() {
+        val rules = byterails { pkg("com.acme.ports") { naming { endsWith("Port") } } }
+        fun cls(simple: String, kotlinKind: Int?) =
+            AnalyzedClass(ClassName.fromDotted("com.acme.ports.$simple"), "$simple.kt", 0, emptyList(), emptyList(), kotlinKind = kotlinKind)
+        val checker = Checker(rules)
+        assertEquals(emptyList(), checker.checkClass(cls("OrderPortKt", AnalyzedClass.KOTLIN_FILE_FACADE)), "OrderPort.kt is tested as OrderPort")
+        assertEquals(emptyList(), checker.checkClass(cls("OrderPort", 1)))
+        assertEquals(listOf(ViolationKind.NAMING), checker.checkClass(cls("OrderPortKt", 1)).map { it.kind }, "a class the developer named OrderPortKt keeps its name")
+        assertEquals(listOf(ViolationKind.NAMING), checker.checkClass(cls("OrderPortKt", null)).map { it.kind }, "so does a Java class")
+        assertEquals(listOf(ViolationKind.NAMING), checker.checkClass(cls("HelpersKt", AnalyzedClass.KOTLIN_FILE_FACADE)).map { it.kind }, "Helpers does not end with Port")
+        val helpers = ClassDirScanner.scan(Fixtures.classDirs).single { it.name.name == "fixtures.app.application.HelpersKt" }
+        assertEquals("Helpers", helpers.namingName, "the compiler marks the file class in its metadata")
     }
 
     @Test

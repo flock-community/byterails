@@ -58,7 +58,7 @@ class HexagonalSpringTest {
         assertEquals(null, resolved.declarationFor("com.acme.shipping"), "an undeclared sibling stays undeclared")
         assertFalse(resolved.chain(declaration("com.acme.orders.application")).contains(base))
         assertEquals(null, resolved.namingFor(declaration("com.acme.orders"))?.second, "the Application naming stays at the base")
-        assertEquals(listOf("endsWith(\"Application\")", "endsWith(\"ApplicationKt\")"), base.naming?.patterns?.map { it.text })
+        assertEquals(listOf("endsWith(\"Application\")"), base.naming?.patterns?.map { it.text })
     }
 
     @Test
@@ -84,7 +84,7 @@ class HexagonalSpringTest {
             kotlin + HexagonalSpring.DOMAIN_BASELINE + "com.acme.orders.domain.model" + "com.acme.orders.domain.ports",
             effective("com.acme.orders.domain.services").map { it.prefix.name },
         )
-        assertEquals(listOf("endsWith(\"Port\")", "endsWith(\"PortKt\")"), declaration("com.acme.orders.domain.ports").naming?.patterns?.map { it.text })
+        assertEquals(listOf("endsWith(\"Port\")"), declaration("com.acme.orders.domain.ports").naming?.patterns?.map { it.text })
         // The slice root is deep because it carries the slice's rules, so a class directly in domain falls
         // back to it and gets the slice root's rules: no domain access, no layer of its own.
         val sliceRoot = declaration("com.acme.orders")
